@@ -78,6 +78,7 @@ and hope it can really become a zoo full of DRL algorithms.
 - **DRQN**: Deep Recurrent Q-Network [[Paper](https://cdn.aaai.org/ocs/11673/11673-51288-1-PB.pdf)]
 - **QRDQN**: DQN with Quantile Regression [[Paper](https://ojs.aaai.org/index.php/AAAI/article/view/11791)]
 - **C51**: Distributional Reinforcement Learning [[Paper](http://proceedings.mlr.press/v70/bellemare17a/bellemare17a.pdf)]
+- **Rainbow**: Rainbow DQN [[Paper](https://ojs.aaai.org/index.php/AAAI/article/view/11796)]
 - **PG**: Vanilla Policy Gradient [[Paper](https://proceedings.neurips.cc/paper_files/paper/1999/file/464d828b85b0bed98e80ade0a5c43b0f-Paper.pdf)]
 - **NPG**: Natural Policy Gradient [[Paper](https://proceedings.neurips.cc/paper_files/paper/2001/file/4b86abe48d358ecf194c56c69108433e-Paper.pdf)]
 - **TRPO**: Trust Region Policy Optimization [[Paper](https://proceedings.mlr.press/v37/schulman15.pdf)]

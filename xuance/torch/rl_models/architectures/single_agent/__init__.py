@@ -13,7 +13,8 @@ from .deep_q_network import (
     NoisyDeepQNetwork,
     C51DeepQNetwork,
     QRDeepQNetwork,
-    DeepRecurrentQNetwork
+    DeepRecurrentQNetwork,
+    RainbowDeepQNetwork
 )
 from .parameterized_dqn import (
     ParameterizedDQN,

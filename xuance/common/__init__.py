@@ -6,7 +6,8 @@ from xuance.common.common_tools import EPS, recursive_dict_update, load_yaml, ge
 from xuance.common.statistic_tools import mpi_mean, mpi_moments, RunningMeanStd
 from xuance.common.memory_tools import create_memory, store_element, sample_batch, Buffer, EpisodeBuffer, \
     DummyOnPolicyBuffer, DummyOnPolicyBuffer_Atari, DummyOffPolicyBuffer, DummyOffPolicyBuffer_Atari, \
-    RecurrentOffPolicyBuffer, PerOffPolicyBuffer, SequentialReplayBuffer
+    RecurrentOffPolicyBuffer, PerOffPolicyBuffer, PerNStepOffPolicyBuffer, PerNStepOffPolicyBuffer_Atari, \
+    SequentialReplayBuffer
 from xuance.common.memory_tools_marl import BaseBuffer, MARL_OnPolicyBuffer, MARL_OnPolicyBuffer_RNN, \
     MeanField_OnPolicyBuffer, MeanField_OnPolicyBuffer_RNN, \
     MeanField_OffPolicyBuffer, MeanField_OffPolicyBuffer_RNN, \
@@ -30,6 +31,7 @@ __all__ = [
     "create_memory", "store_element", "sample_batch", "Buffer", "EpisodeBuffer",
     "DummyOnPolicyBuffer", "DummyOnPolicyBuffer_Atari", "DummyOffPolicyBuffer", "DummyOffPolicyBuffer_Atari",
     "RecurrentOffPolicyBuffer", "PerOffPolicyBuffer",
+    "PerNStepOffPolicyBuffer", "PerNStepOffPolicyBuffer_Atari",
     "SequentialReplayBuffer",
     # memory_tools_marl
     "BaseBuffer", "MARL_OnPolicyBuffer", "MARL_OnPolicyBuffer_RNN", "MARL_OffPolicyBuffer", "MARL_OffPolicyBuffer_RNN",

@@ -10,7 +10,8 @@ from .policy_gradient import (
 )
 
 from .qlearning_family import (
-    DQN_Learner, DuelDQN_Learner, DDQN_Learner, PerDQN_Learner, C51_Learner, QRDQN_Learner, DRQN_Learner
+    DQN_Learner, DuelDQN_Learner, DDQN_Learner, PerDQN_Learner, C51_Learner, QRDQN_Learner, DRQN_Learner,
+    RainbowDQN_Learner
 )
 
 from .model_based import (
@@ -63,6 +64,7 @@ REGISTRY_Learners = {
     "C51_Learner": C51_Learner,
     "QRDQN_Learner": QRDQN_Learner,
     "DRQN_Learner": DRQN_Learner,
+    "RainbowDQN_Learner": RainbowDQN_Learner,
 
     "DreamerV2_Learner": DreamerV2_Learner,
     "DreamerV3_Learner": DreamerV3_Learner,
@@ -106,6 +108,7 @@ __all__ = [
     "SAC_Learner", "SACDIS_Learner", "PDQN_Learner", "MPDQN_Learner", "SPDQN_Learner", "NPG_Learner", "TRPO_Learner",
 
     "DQN_Learner", "DuelDQN_Learner", "DDQN_Learner", "PerDQN_Learner", "C51_Learner", "QRDQN_Learner", "DRQN_Learner",
+    "RainbowDQN_Learner",
 
     "DreamerV2_Learner", "DreamerV3_Learner",
 

@@ -27,7 +27,8 @@ from .qlearning_family import (
     C51_Agent,
     QRDQN_Agent,
     PerDQN_Agent,
-    DRQN_Agent
+    DRQN_Agent,
+    RainbowDQN_Agent
 )
 
 '''Model-based Reinforcement Learning'''
@@ -89,6 +90,7 @@ REGISTRY_Agents = {
     "PerDQN": PerDQN_Agent,
     "C51DQN": C51_Agent,
     "QRDQN": QRDQN_Agent,
+    "RainbowDQN": RainbowDQN_Agent,
     "PDQN": PDQN_Agent,
     "MPDQN": MPDQN_Agent,
     "SPDQN": SPDQN_Agent,
@@ -165,6 +167,7 @@ __all__ = [
     "QRDQN_Agent",
     "PerDQN_Agent",
     "DRQN_Agent",
+    "RainbowDQN_Agent",
     "NPG_Agent",
     "TRPO_Agent",
 
