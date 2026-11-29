@@ -1,8 +1,8 @@
 from typing import Dict, Optional
-from torch.distributions import Categorical
 from xuance.common import AgentGrouping
 
-from xuance.mindspore import ops, nn, Tensor, Module, ModuleDict
+import mindspore.nn.probability.distribution as msd
+from xuance.mindspore import ms, ops, nn, Tensor, Module, ModuleDict
 from xuance.mindspore.utils import AgentGroupedTensor
 from xuance.mindspore.rl_models.modules import MultiAgentModelOutput, RNN_State
 from xuance.mindspore.rl_models.architectures.multi_agent.value_factorization import MixingQNetwork
@@ -28,7 +28,7 @@ class MeanFieldQNetwork(MixingQNetwork):
         # The choice of policy: Boltzmann policy or greedy policy. (Default is 'greedy')
         self.n_actions_max = kwargs['n_actions_max']
         self.policy_type = kwargs['policy_type']
-        self.softmax = nn.Softmax(dim=-1)
+        self.softmax = nn.Softmax(axis=-1)
         self.temperature = kwargs['temperature']
 
     def construct(
@@ -57,22 +57,21 @@ class MeanFieldQNetwork(MixingQNetwork):
             if self.use_rnn:
                 input_kwargs["rnn_states"] = rnn_states[group]
 
-            individual_output = self.individual_q_networks[group](observations.packed(group),
-                                                                  mean_actions.packed(group),
-                                                                  **input_kwargs)
+            q_values, rnn_states_new[group] = self.individual_q_networks[group](observations.packed(group),
+                                                                                mean_actions.packed(group),
+                                                                                **input_kwargs)
 
-            rnn_states_new[group] = individual_output.representations.rnn_states
-            rep_out[group] = individual_output.representations
             # Q value shape: batch_size * n_agent * -1 or batch_size * n_agent * seq_len * -1
-            evalQ[group] = individual_output.values.reshape(*batch_shape, -1)
+            evalQ[group] = q_values.reshape(*batch_shape, -1)
 
-            evalQ_detach = evalQ[group].clone().detach()
+            evalQ_detach = ops.stop_gradient(evalQ[group].copy())
             if avail_actions is not None:
                 evalQ_detach[avail_actions.group(group) == 0] = -1e10
 
             if self.policy_type == "Boltzmann":
                 actions_prob = self.get_boltzmann_policy(evalQ_detach)
-                actions[group] = Categorical(probs=actions_prob).sample()
+                actions[group] = msd.Categorical(probs=actions_prob, dtype=ms.int32).sample()
+
             elif self.policy_type == "greedy":
                 actions[group] = evalQ_detach.argmax(dim=-1, keepdim=False)
             else:
@@ -81,8 +80,7 @@ class MeanFieldQNetwork(MixingQNetwork):
         return MultiAgentModelOutput(
             actions=AgentGroupedTensor(actions, self.grouping),
             values=AgentGroupedTensor(evalQ, self.grouping),
-            rnn_states=rnn_states_new,
-            rep_out=rep_out
+            rnn_states=rnn_states_new
         )
 
     def Qtarget(
@@ -111,21 +109,19 @@ class MeanFieldQNetwork(MixingQNetwork):
             if self.use_rnn:
                 target_input_kwargs["rnn_states"] = rnn_states[group]
 
-            individual_output = self.target_individual_q_networks[group](observations.packed(group),
-                                                                         mean_actions.packed(group),
-                                                                         **target_input_kwargs)
+            q_values, rnn_states_new[group] = self.target_individual_q_networks[group](observations.packed(group),
+                                                                                       mean_actions.packed(group),
+                                                                                       **target_input_kwargs)
 
-            rnn_states_new[group] = individual_output.representations.rnn_states
-            rep_out[group] = individual_output.representations
-            targetQ[group] = individual_output.values.reshape(*batch_shape, -1)
+            targetQ[group] = q_values.reshape(*batch_shape, -1)
 
-            targetQ_detach = targetQ[group].clone().detach()
+            targetQ_detach = ops.stop_gradient(targetQ[group].copy())
             if avail_actions is not None:
                 targetQ_detach[avail_actions.group(group) == 0] = -1e10
 
             if self.policy_type == "Boltzmann":
                 actions_prob = self.get_boltzmann_policy(targetQ_detach)
-                actions[group] = Categorical(probs=actions_prob).sample()
+                actions[group] = msd.Categorical(probs=actions_prob, dtype=ms.int32).sample()
             elif self.policy_type == "greedy":
                 actions[group] = targetQ_detach.argmax(dim=-1, keepdim=False)
             else:
@@ -135,7 +131,6 @@ class MeanFieldQNetwork(MixingQNetwork):
             actions=AgentGroupedTensor(actions, self.grouping),
             values=AgentGroupedTensor(targetQ, self.grouping),
             rnn_states=rnn_states_new,
-            rep_out=rep_out
         )
 
     def get_boltzmann_policy(self, q):
@@ -147,18 +142,19 @@ class MeanFieldQNetwork(MixingQNetwork):
                          agent_mask_tensor: Tensor, batch_size: int) -> Dict[str, Tensor]:
         masked_mean_actions_dict = {}
         actions_tensor = ops.stack([v for v in actions.values()], axis=-1).reshape([-1, self.n_agents])
-        actions_onehot = ops.one_hot(actions_tensor, num_classes=self.n_actions_max)
+        actions_onehot = ops.one_hot(actions_tensor, self.n_actions_max)
 
         # count alive neighbors
-        _eyes = ops.eye(self.n_agents).unsqueeze(0).repeat(batch_size, 1, 1).to(self.device)
-        agent_mask_diagonal = agent_mask_tensor.unsqueeze(-1).repeat(1, 1, self.n_agents) * _eyes
-        agent_mask_neighbors = agent_mask_tensor.unsqueeze(-1).repeat(1, 1, self.n_agents) - agent_mask_diagonal
+        _eyes = ops.repeat_elements(ops.eye(self.n_agents).unsqueeze(0), batch_size, axis=0)
+        agent_mask_diagonal = ops.repeat_elements(agent_mask_tensor.unsqueeze(-1), self.n_agents, axis=2) * _eyes
+        agent_mask_neighbors = ops.repeat_elements(agent_mask_tensor.unsqueeze(-1), self.n_agents,
+                                                   axis=2) - agent_mask_diagonal
         agent_alive_neighbors = agent_mask_neighbors.sum(dim=-1, keepdim=True)
 
         # calculate mean actions of each agent's neighbors
-        agent_mask_repeat = agent_mask_tensor.unsqueeze(-1).repeat(1, 1, self.n_actions_max)
+        agent_mask_repeat = ops.repeat_elements(agent_mask_tensor.unsqueeze(-1), self.n_actions_max, axis=2)
         actions_onehot = actions_onehot * agent_mask_repeat
-        actions_sum = actions_onehot.sum(dim=-2, keepdim=True).repeat(1, self.n_agents, 1)
+        actions_sum = ops.repeat_elements(actions_onehot.sum(dim=-2, keepdim=True), self.n_agents, axis=1)
         actions_neighbors_sum = actions_sum - actions_onehot  # Sum of other agents' actions.
         actions_mean_masked = actions_neighbors_sum * agent_mask_repeat / agent_alive_neighbors
         for i, agent_key in enumerate(self.agent_keys):
@@ -166,8 +162,9 @@ class MeanFieldQNetwork(MixingQNetwork):
         return masked_mean_actions_dict
 
     def copy_target(self):
-        for ep, tp in zip(self.individual_q_networks.parameters(), self.target_individual_q_networks.parameters()):
-            tp.data.copy_(ep)
+        for ep, tp in zip(self.individual_q_networks.trainable_params(),
+                          self.target_individual_q_networks.trainable_params()):
+            tp.assign_value(ep)
 
 
 class MeanFiledActorCritic(IndependentActorCritic):
@@ -230,9 +227,7 @@ class MeanFiledActorCritic(IndependentActorCritic):
             if self.use_rnn:
                 actor_kwargs["rnn_states"] = rnn_states[group]
 
-            actor_out = self.actors[group](observations.packed(group), **actor_kwargs)
-
-            pi_logits = actor_out.distributions.logits
+            pi_logits, rnn_states_new[group] = self.actors[group](observations.packed(group), **actor_kwargs)
             pi_probs = self.get_boltzmann_policy(pi_logits)
             self.actors[group].actor_head.policy_distribution.set_param(probs=pi_probs)
             policy_dist = self.actors[group].actor_head.policy_distribution
@@ -244,7 +239,6 @@ class MeanFiledActorCritic(IndependentActorCritic):
 
             actions[group] = sampled_actions.reshape(*batch_shape)
 
-            rnn_states_new[group] = actor_out.representations.rnn_states
             pi_dists[group] = policy_dist
 
         return MultiAgentModelOutput(
@@ -258,18 +252,19 @@ class MeanFiledActorCritic(IndependentActorCritic):
                          agent_mask_tensor: Tensor, batch_size: int) -> Dict[str, Tensor]:
         masked_mean_actions_dict = {}
         actions_tensor = ops.stack([v for v in actions.values()], axis=-1).reshape([-1, self.n_agents])
-        actions_onehot = ops.one_hot(actions_tensor, num_classes=self.n_actions_max)
+        actions_onehot = ops.one_hot(actions_tensor, self.n_actions_max)
 
         # count alive neighbors
-        _eyes = ops.eye(self.n_agents).unsqueeze(0).repeat(batch_size, 1, 1).to(self.device)
-        agent_mask_diagonal = agent_mask_tensor.unsqueeze(-1).repeat(1, 1, self.n_agents) * _eyes
-        agent_mask_neighbors = agent_mask_tensor.unsqueeze(-1).repeat(1, 1, self.n_agents) - agent_mask_diagonal
+        _eyes = ops.repeat_elements(ops.eye(self.n_agents).unsqueeze(0), batch_size, axis=0)
+        agent_mask_diagonal = ops.repeat_elements(agent_mask_tensor.unsqueeze(-1), self.n_agents, axis=2) * _eyes
+        agent_mask_neighbors = ops.repeat_elements(agent_mask_tensor.unsqueeze(-1), self.n_agents,
+                                                   axis=2) - agent_mask_diagonal
         agent_alive_neighbors = agent_mask_neighbors.sum(dim=-1, keepdim=True)
 
         # calculate mean actions of each agent's neighbors
-        agent_mask_repeat = agent_mask_tensor.unsqueeze(-1).repeat(1, 1, self.n_actions_max)
+        agent_mask_repeat = ops.repeat_elements(agent_mask_tensor.unsqueeze(-1), self.n_actions_max, axis=2)
         actions_onehot = actions_onehot * agent_mask_repeat
-        actions_sum = actions_onehot.sum(dim=-2, keepdim=True).repeat(1, self.n_agents, 1)
+        actions_sum = ops.repeat_elements(actions_onehot.sum(dim=-2, keepdim=True), self.n_agents, axis=1)
         actions_neighbors_sum = actions_sum - actions_onehot  # Sum of other agents' actions.
         actions_mean_masked = actions_neighbors_sum * agent_mask_repeat / agent_alive_neighbors
         for i, agent_key in enumerate(self.agent_keys):
@@ -302,12 +297,11 @@ class MeanFiledActorCritic(IndependentActorCritic):
             if self.use_rnn:
                 critic_kwargs["rnn_states"] = rnn_states[group]
 
-            critic_out = self.critics[group](observations.packed(group),
-                                             mean_actions.packed(group),
-                                             **critic_kwargs)
+            critic_value, rnn_states_new[group] = self.critics[group](observations.packed(group),
+                                                                      mean_actions.packed(group),
+                                                                      **critic_kwargs)
 
-            values[group] = critic_out.values.reshape(*batch_shape, 1)
-            rnn_states_new[group] = critic_out.representations.rnn_states
+            values[group] = critic_value.reshape(*batch_shape, 1)
 
         return MultiAgentModelOutput(
             values=AgentGroupedTensor(values, self.grouping),

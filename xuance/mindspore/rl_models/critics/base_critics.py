@@ -194,8 +194,8 @@ class MeanFieldStateValueCritic(Module):
                   mean_actions: Tensor,
                   **kwargs) -> Tuple[Tensor, ...]:
         rep_embeddings, rnn_states = self.representation(observation, **kwargs)
-        mean_actions_rep_out = self.mean_actions_encoder(mean_actions, **kwargs)
-        critic_input = ops.concat([rep_embeddings, mean_actions_rep_out.embeddings], axis=-1)
+        mean_actions_embeddings, _ = self.mean_actions_encoder(mean_actions, **kwargs)
+        critic_input = ops.concat([rep_embeddings, mean_actions_embeddings], axis=-1)
         values = self.critic_head(critic_input, **kwargs)
         return values, rnn_states
 
@@ -240,7 +240,7 @@ class MeanFieldActionValueCritic(Module):
                   mean_actions: Tensor,
                   **kwargs) -> Tuple[Tensor, ...]:
         rep_embeddings, rnn_states = self.representation(observations, **kwargs)
-        mean_actions_rep_out = self.mean_actions_encoder(mean_actions, **kwargs)
-        critic_input = ops.concat([rep_embeddings, mean_actions_rep_out.embeddings], axis=-1)
+        mean_actions_embeddings, _ = self.mean_actions_encoder(mean_actions, **kwargs)
+        critic_input = ops.concat([rep_embeddings, mean_actions_embeddings], axis=-1)
         values = self.critic_head(critic_input, **kwargs)
         return values, rnn_states

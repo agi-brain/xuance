@@ -1,4 +1,3 @@
-import torch
 import numpy as np
 from operator import itemgetter
 from argparse import Namespace
@@ -8,7 +7,8 @@ from gymnasium.spaces import Space
 from typing import List, Optional, Dict
 from xuance.common import MeanField_OffPolicyBuffer, MeanField_OffPolicyBuffer_RNN, MultiAgentBaseCallback
 from xuance.environment import DummyVecMultiAgentEnv, SubprocVecMultiAgentEnv
-from xuance.mindspore import Module, ModuleDict
+
+from xuance.mindspore import ms, Tensor, ops, Module, ModuleDict
 from xuance.mindspore.agents import OffPolicyMARLAgents
 from xuance.mindspore.utils import AgentGroupedTensor
 from xuance.mindspore.rl_models import MeanFieldActionValueCritic
@@ -71,7 +71,7 @@ class MFQ_Agents(OffPolicyMARLAgents):
         Build the MARL model.
 
         Returns:
-            model (torch.nn.Module): The MARL model.
+            model (Module): The MARL model.
         """
         q_networks = ModuleDict()
         for group_key, group_agents in self.groups.items():
@@ -96,8 +96,7 @@ class MFQ_Agents(OffPolicyMARLAgents):
                 critic_hidden_size=self.config.q_hidden_size,
                 normalizer=self.normalize_fn,
                 initializer=self.initializer,
-                activation=self.activation,
-                device=self.device
+                activation=self.activation
             )
 
         # build MARL model
@@ -106,7 +105,6 @@ class MFQ_Agents(OffPolicyMARLAgents):
             q_networks=q_networks,
             mixer=IndependentMixer(),
             use_rnn=self.use_rnn,
-            device=self.device,
             use_distributed_training=self.distributed_training,
             policy_type="Boltzmann",  # "Boltzmann" or "greedy"
             temperature=self.config.temperature,
@@ -119,12 +117,11 @@ class MFQ_Agents(OffPolicyMARLAgents):
                                 agent_mask: Optional[dict] = None,
                                 act_mean_list=None):
         mean_actions_input = {}
-        agent_mask_array = torch.as_tensor(np.array([[data[k] for k in self.agent_keys] for data in agent_mask]),
-                                           dtype=torch.float, device=self.device)
+        agent_mask_array = Tensor(np.array([[data[k] for k in self.agent_keys] for data in agent_mask]),
+                                  dtype=ms.float32)
         # get mean actions as input
         for group in self.group_keys:
-            mean_actions_input[group] = torch.as_tensor(np.array([[data[k] for k in self.agent_keys]
-                                                                  for data in act_mean_list]), device=self.device)
+            mean_actions_input[group] = Tensor(np.array([[data[k] for k in self.agent_keys] for data in act_mean_list]))
             if self.use_rnn:
                 mean_actions_input[group] = mean_actions_input[group].unsqueeze(2)
 
@@ -169,15 +166,14 @@ class MFQ_Agents(OffPolicyMARLAgents):
                                                 for k in self.agent_keys}
         self.memory.store(**experience_data)
 
-    @torch.no_grad()
     def get_actions(
             self,
-                    obs_list: List[dict],
-                    agent_mask: Optional[List[dict]] = None,
-                    act_mean_list: Optional[List[dict]] = None,
-                    avail_actions_list: Optional[List[dict]] = None,
-                    rnn_states: Optional[Dict[str, RNN_State]] = None,
-                    test_mode: Optional[bool] = False
+            obs_list: List[dict],
+            agent_mask: Optional[List[dict]] = None,
+            act_mean_list: Optional[List[dict]] = None,
+            avail_actions_list: Optional[List[dict]] = None,
+            rnn_states: Optional[Dict[str, RNN_State]] = None,
+            test_mode: Optional[bool] = False
     ) -> MARLActionOutput:
         batch_size = len(obs_list)
         mean_actions_input, agent_mask_tensor = self._build_inputs_mean_mask(agent_mask, act_mean_list)
@@ -195,11 +191,11 @@ class MFQ_Agents(OffPolicyMARLAgents):
                                                           agent_mask_tensor=agent_mask_tensor,
                                                           batch_size=batch_size)
 
-        actions.grouped_tensor = {k: actions.grouped_tensor[k].reshape(batch_size, n).cpu().numpy()
+        actions.grouped_tensor = {k: actions.grouped_tensor[k].reshape(batch_size, n).asnumpy()
                                   for k, n in self.n_group_agents.items()}
         actions_list = [{k: actions.agent_wise[k][i] for k in self.agent_keys} for i in range(batch_size)]
 
-        actions_mean_masked = {k: v.cpu().numpy() for k, v in actions_mean_masked.items()}
+        actions_mean_masked = {k: v.asnumpy() for k, v in actions_mean_masked.items()}
         actions_mean_list = [{k: v[e] for k, v in actions_mean_masked.items()} for e in range(batch_size)]
 
         if not test_mode:  # get random actions
