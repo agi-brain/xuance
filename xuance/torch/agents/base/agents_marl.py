@@ -325,7 +325,8 @@ class MARLAgents(ABC):
         identity_feature_fusion = IdentityFeatureFusion(
             observation_feature_dim=representation.output_shapes['state'][0],
             identity_feature_dim=agent_identity_encoder.output_dim,
-            mode=getattr(self.config, "identity_feature_fusion_mode", "concat")
+            mode=getattr(self.config, "identity_feature_fusion_mode", "concat"),
+            device=self.device,
         )
         # build feature encoder
         return AgentFeatureEncoder(
