@@ -17,8 +17,8 @@ class MiniGridEnv(RawEnvironment):
     """
     def __init__(self, config):
         super(MiniGridEnv, self).__init__()
-        rgb_img_partial_obs_wrapper = config.RGBImgPartialObsWrapper,
-        img_obs_wrapper = config.ImgObsWrapper
+        rgb_img_partial_obs_wrapper = getattr(config, "RGBImgPartialObsWrapper", False)
+        img_obs_wrapper = getattr(config, "ImgObsWrapper", False)
         self.env = gym.make(config.env_id, render_mode=config.render_mode)
         if rgb_img_partial_obs_wrapper:
             self.env = RGBImgPartialObsWrapper(self.env)
@@ -28,11 +28,17 @@ class MiniGridEnv(RawEnvironment):
 
         self.env_id = config.env_id
         self.render_mode = config.render_mode
-        self.image_size = np.prod(self.env.observation_space['image'].shape)  # height * width * channels
-        self.dim_obs = self.image_size + 1  # direction
+        if isinstance(self.env.observation_space, (gym.spaces.Dict, dict)):
+            self.image_size = int(np.prod(self.env.observation_space['image'].shape))  # height * width * channels
+            self.dim_obs = self.image_size + 1  # direction
+        else:
+            self.image_size = int(np.prod(self.env.observation_space.shape))
+            self.dim_obs = self.image_size
         self.observation_space = Box(low=0, high=255, shape=[self.dim_obs, ], dtype=np.uint8)
         self.action_space = self.env.action_space
-        self.max_episode_steps = self.env.env.env.max_steps
+        self.max_episode_steps = getattr(self.env.unwrapped, "max_steps", None)
+        if self.max_episode_steps is None:
+            self.max_episode_steps = self.env.env.env.max_steps
 
     def close(self):
         """Close the environment."""
@@ -57,9 +63,10 @@ class MiniGridEnv(RawEnvironment):
 
     def flatten_obs(self, obs_raw):
         """Convert image observation to vectors"""
-        image = obs_raw['image']
-        direction = obs_raw['direction']
-        observations = np.append(image.reshape(-1), direction)
-        return observations
+        if isinstance(obs_raw, dict):
+            image = obs_raw['image']
+            direction = obs_raw['direction']
+            return np.append(image.reshape(-1), direction)
+        return np.asarray(obs_raw).reshape(-1)
 
 
