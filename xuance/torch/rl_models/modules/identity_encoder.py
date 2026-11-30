@@ -65,9 +65,10 @@ class IdentityFeatureFusion(nn.Module):
             observation_feature_dim: int,
             identity_feature_dim: int,
             mode: Literal["concat", "add", "film"] = "concat",
+            device: Optional[Union[str, int, torch.device]] = None,
             **kwargs
     ):
-        super().__init__(**kwargs)
+        super().__init__()
 
         self.observation_feature_dim = observation_feature_dim
         self.identity_feature_dim = identity_feature_dim
@@ -83,7 +84,8 @@ class IdentityFeatureFusion(nn.Module):
             self.output_dim = observation_feature_dim
             self.identity_projection = nn.Linear(
                 identity_feature_dim,
-                observation_feature_dim
+                observation_feature_dim,
+                device=device
             )
 
         elif mode == "film":
@@ -91,9 +93,9 @@ class IdentityFeatureFusion(nn.Module):
 
             self.modulation = nn.Linear(
                 identity_feature_dim,
-                observation_feature_dim * 2
+                observation_feature_dim * 2,
+                device=device
             )
-            raise ValueError(f"Unsupported fusion mode: {mode}")
 
         else:
             raise ValueError(f"Unsupported fusion mode: {mode}")
