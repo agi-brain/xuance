@@ -315,6 +315,8 @@ class Agent(ABC):
         Returns:
             representation (Module): The representation Module.
         """
+        if representation_key not in REGISTRY_Representation:
+            raise AttributeError(f"{representation_key} is not registered in REGISTRY_Representation.")
         input_representations = dict(
             input_shape=space2shape(input_space),
             hidden_sizes=getattr(config, "representation_hidden_size", None),
@@ -332,11 +334,15 @@ class Agent(ABC):
             depth=getattr(config, "depth", None),
             heads=getattr(config, "heads", None),
             FFN_dim=getattr(config, "FFN_dim", None),
+            pool=getattr(config, "pool", None),
+            channels=getattr(config, "channels", None),
+            dim_head=getattr(config, "dim_head", None),
+            dropout=getattr(config, "dropout", None),
+            emb_dropout=getattr(config, "emb_dropout", None),
+            obs_type=getattr(config, "obs_type", None),
             device=self.device
         )
         representation = REGISTRY_Representation[representation_key](**input_representations)
-        if representation_key not in REGISTRY_Representation:
-            raise AttributeError(f"{representation_key} is not registered in REGISTRY_Representation.")
         return representation
 
     @abstractmethod
