@@ -10,7 +10,8 @@ from .q_head import (
     DuelingQValueHead,
     C51QValueHead,
     QuantileRegressionQValueHead,
-    RecurrentQValueHead
+    RecurrentQValueHead,
+    RainbowQValueHead
 )
 from .q_mix_head import (
     IndependentMixer,

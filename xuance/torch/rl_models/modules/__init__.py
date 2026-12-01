@@ -1,4 +1,4 @@
-from .layers import _init_layer, mlp_block, cnn_block, pooling_block, gru_block, lstm_block, Moments
+from .layers import _init_layer, mlp_block, cnn_block, pooling_block, gru_block, lstm_block, Moments, NoisyLinear
 from .distributions import (
     Distribution,
     CategoricalDistribution,

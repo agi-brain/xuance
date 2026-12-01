@@ -57,3 +57,11 @@ qrdqn_learner
     :undoc-members:
     :show-inheritance:
 
+rainbowdqn_learner
+-----------------------------
+
+.. automodule:: xuance.torch.learners.qlearning_family.rainbowdqn_learner
+    :members:
+    :undoc-members:
+    :show-inheritance:
+

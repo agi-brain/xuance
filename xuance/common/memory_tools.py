@@ -1,6 +1,7 @@
 import random
 import numpy as np
 from gymnasium import Space
+from gymnasium.spaces import Discrete
 from abc import ABC, abstractmethod
 from typing import Optional, Union, Dict
 from collections import deque
@@ -596,6 +597,216 @@ class PerOffPolicyBuffer(Buffer):
                 self._it_min[i][idx] = priority ** self._alpha
 
                 self._max_priority[i] = max(self._max_priority[i], priority)
+
+
+def _create_flat_memory(shape: Optional[Union[tuple, dict]],
+                        capacity: int,
+                        dtype: type = np.float32):
+    """Create a flat replay buffer array (or dict of arrays) indexed by ``[capacity, ...]``."""
+    if shape is None:
+        return None
+    if isinstance(shape, dict):
+        memory = {}
+        for key, value in shape.items():
+            if value is None:
+                memory[key] = np.zeros([capacity], dtype=object)
+            else:
+                memory[key] = np.zeros([capacity] + list(value), dtype=dtype)
+        return memory
+    if isinstance(shape, tuple):
+        return np.zeros([capacity] + list(shape), dtype=dtype)
+    raise NotImplementedError
+
+
+def _store_flat_element(data: Optional[Union[np.ndarray, dict, float, int]],
+                        memory: Union[dict, np.ndarray],
+                        ptr: int):
+    """Store a single transition element at flat index ``ptr``."""
+    if data is None:
+        return
+    if isinstance(data, dict):
+        for key in memory.keys():
+            memory[key][ptr] = data[key]
+    else:
+        memory[ptr] = data
+
+
+class PerNStepOffPolicyBuffer(Buffer):
+    """Prioritized Experience Replay buffer with per-environment n-step return accumulation.
+
+    Args:
+        observation_space: the space for observation data.
+        action_space: the space for action data.
+        auxiliary_shape: data shape of auxiliary information (if exists).
+        n_envs: number of parallel environments.
+        buffer_size: total capacity of the replay buffer.
+        batch_size: mini-batch size for sampling.
+        alpha: prioritization exponent in ``[0, 1]``.
+        n_step: n-step return horizon (>= 1).
+        gamma: discount factor for n-step return calculation.
+        priority_eps: small positive constant added to priorities to avoid zero probability.
+    """
+
+    _obs_dtype = np.float32
+
+    def __init__(self,
+                 observation_space: Space,
+                 action_space: Space,
+                 auxiliary_shape: Optional[dict],
+                 n_envs: int,
+                 buffer_size: int,
+                 batch_size: int,
+                 alpha: float = 0.5,
+                 n_step: int = 3,
+                 gamma: float = 0.99,
+                 priority_eps: float = 1e-6):
+        super(PerNStepOffPolicyBuffer, self).__init__(
+            observation_space, action_space, auxiliary_shape, n_envs, buffer_size
+        )
+        assert n_step >= 1, "n_step must be >= 1"
+        assert alpha >= 0.0, "alpha must be >= 0.0"
+        assert priority_eps > 0.0, "priority_eps must be > 0.0"
+        assert batch_size >= 1, "batch_size must be >= 1"
+
+        self.batch_size = int(batch_size)
+        self._alpha = float(alpha)
+        self.n_step = int(n_step)
+        self.gamma = float(gamma)
+        self._priority_eps = float(priority_eps)
+        self._act_dtype = np.int64 if isinstance(action_space, Discrete) else np.float32
+
+        it_capacity = 1
+        while it_capacity < self.buffer_size:
+            it_capacity *= 2
+        self._it_capacity = it_capacity
+
+        self.discounts: Optional[np.ndarray] = None
+        self._it_sum: Optional[SumSegmentTree] = None
+        self._it_min: Optional[MinSegmentTree] = None
+        self._max_priority = 1.0
+        self._n_step_buffers: list[deque] = []
+        self.clear()
+
+    @property
+    def full(self):
+        return self.size >= self.buffer_size
+
+    def clear(self):
+        self.ptr = 0
+        self.size = 0
+        self._max_priority = 1.0
+        obs_shape = space2shape(self.observation_space)
+        act_shape = space2shape(self.action_space)
+        self.observations = _create_flat_memory(obs_shape, self.buffer_size, self._obs_dtype)
+        self.next_observations = _create_flat_memory(obs_shape, self.buffer_size, self._obs_dtype)
+        self.actions = _create_flat_memory(act_shape, self.buffer_size, self._act_dtype)
+        self.rewards = np.zeros((self.buffer_size,), dtype=np.float32)
+        self.terminals = np.zeros((self.buffer_size,), dtype=np.float32)
+        self.discounts = np.zeros((self.buffer_size,), dtype=np.float32)
+        self._it_sum = SumSegmentTree(self._it_capacity)
+        self._it_min = MinSegmentTree(self._it_capacity)
+        self._n_step_buffers = [deque() for _ in range(self.n_envs)]
+
+    @staticmethod
+    def _extract_env_obs(obs, env_idx: int):
+        if isinstance(obs, dict):
+            return {k: np.array(v[env_idx], copy=True) for k, v in obs.items()}
+        return np.array(obs[env_idx], copy=True)
+
+    def _push_n_step_transition(self, buf: deque):
+        rew_n = 0.0
+        discount = 1.0
+        for _, _, r, term, _ in buf:
+            rew_n += discount * r
+            discount *= self.gamma
+            if term:
+                break
+
+        obs_0, act_0 = buf[0][0], buf[0][1]
+        _, _, _, last_term, next_obs_n = buf[-1]
+
+        _store_flat_element(obs_0, self.observations, self.ptr)
+        _store_flat_element(act_0, self.actions, self.ptr)
+        self.rewards[self.ptr] = rew_n
+        self.terminals[self.ptr] = float(last_term)
+        _store_flat_element(next_obs_n, self.next_observations, self.ptr)
+        self.discounts[self.ptr] = discount
+
+        priority = self._max_priority ** self._alpha
+        self._it_sum[self.ptr] = priority
+        self._it_min[self.ptr] = priority
+
+        self.ptr = (self.ptr + 1) % self.buffer_size
+        self.size = min(self.size + 1, self.buffer_size)
+
+    def store(self, obs, acts, rews, terminals, next_obs, truncations=None):
+        if truncations is None:
+            truncations = np.zeros(self.n_envs, dtype=bool)
+        for env_idx in range(self.n_envs):
+            obs_i = self._extract_env_obs(obs, env_idx)
+            act_i = np.array(acts[env_idx], copy=True)
+            rew_i = float(rews[env_idx])
+            term_i = bool(terminals[env_idx])
+            trunc_i = bool(truncations[env_idx])
+            next_obs_i = self._extract_env_obs(next_obs, env_idx)
+
+            buf = self._n_step_buffers[env_idx]
+            buf.append((obs_i, act_i, rew_i, term_i, next_obs_i))
+            if len(buf) == self.n_step:
+                self._push_n_step_transition(buf)
+                buf.popleft()
+            if term_i or trunc_i:
+                while buf:
+                    self._push_n_step_transition(buf)
+                    buf.popleft()
+
+    def sample(self, beta: float = 0.4, batch_size: Optional[int] = None) -> dict:
+        bs = self.batch_size if batch_size is None else int(batch_size)
+        assert self.size > 0, "Cannot sample from an empty replay buffer"
+        assert beta >= 0.0, "beta must be >= 0.0"
+
+        p_total = self._it_sum.sum(0, self.size)
+        segment = p_total / bs
+        indices = np.empty(bs, dtype=np.int64)
+        for i in range(bs):
+            mass = min((i + random.random()) * segment, p_total * (1.0 - 1e-12))
+            idx = int(self._it_sum.find_prefixsum_idx(mass))
+            indices[i] = min(idx, self.size - 1)
+
+        p_min = self._it_min.min(0, self.size) / p_total
+        max_weight = (p_min * self.size) ** (-beta)
+        weights = np.empty(bs, dtype=np.float32)
+        for i, idx in enumerate(indices):
+            p_sample = self._it_sum[int(idx)] / p_total
+            weights[i] = ((p_sample * self.size) ** (-beta)) / max_weight
+
+        return {
+            'obs': sample_batch(self.observations, indices),
+            'actions': sample_batch(self.actions, indices),
+            'obs_next': sample_batch(self.next_observations, indices),
+            'rewards': self.rewards[indices],
+            'terminals': self.terminals[indices],
+            'discounts': self.discounts[indices],
+            'weights': weights,
+            'indices': indices,
+            'batch_size': bs,
+        }
+
+    def update_priorities(self, indices, priorities):
+        for idx, priority in zip(indices, priorities):
+            idx_int = int(idx)
+            assert 0 <= idx_int < self.size
+            p = max(float(priority), 0.0) + self._priority_eps
+            p_alpha = p ** self._alpha
+            self._it_sum[idx_int] = p_alpha
+            self._it_min[idx_int] = p_alpha
+            self._max_priority = max(self._max_priority, p)
+
+
+class PerNStepOffPolicyBuffer_Atari(PerNStepOffPolicyBuffer):
+    """Prioritized n-step replay buffer storing uint8 observations for Atari tasks."""
+
+    _obs_dtype = np.uint8
 
 
 class DummyOffPolicyBuffer_Atari(DummyOffPolicyBuffer):
