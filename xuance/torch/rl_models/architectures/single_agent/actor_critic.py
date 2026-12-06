@@ -153,6 +153,35 @@ class SoftActorCritic(ActorCritic):
             tp.data.add_(tau * ep.data)
 
 
+class TruncatedQuantileActorCritic(SoftActorCritic):
+    """Actor-critic architecture pairing a stochastic SAC actor with a quantile critic ensemble."""
+
+    def __init__(self,
+                 actor: Module,
+                 critic: Module,
+                 **kwargs):
+        super().__init__(actor, critic, **kwargs)
+        for param in self.target_critic.parameters():
+            param.requires_grad_(False)
+
+    def Qpolicy(self, observation: Union[Tensor, dict]):
+        outputs_actor = self.actor(observation)
+        policy_dist = outputs_actor.distributions
+        act_sample, log_action_prob = policy_dist.activated_rsample_and_logprob()
+        quantiles = self.Qaction(observation, act_sample)
+        return log_action_prob, quantiles
+
+    def Qtarget(self, observation: Union[Tensor, dict]):
+        outputs_actor = self.actor(observation)
+        policy_dist = outputs_actor.distributions
+        act_sample, log_action_prob = policy_dist.activated_rsample_and_logprob()
+        outputs_critic = self.target_critic(observation, act_sample)
+        return log_action_prob, outputs_critic.values
+
+    def Qaction(self, observation: Union[Tensor, dict], action: Tensor):
+        return self.critic(observation, action).values
+
+
 class SoftActorCriticDiscrete(SoftActorCritic):
     def forward(self,
                 observation: Union[Tensor, dict],

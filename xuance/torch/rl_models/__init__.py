@@ -19,6 +19,7 @@ from .critics import (
 
     TwinActionValueCritic,
     TwinDiscreteActionValueCritic,
+    QuantileEnsembleActionValueCritic,
 
     CentralizedStateValueCritic,
     CentralizedActionValueCritic,
@@ -36,5 +37,6 @@ from xuance.torch.rl_models.architectures.single_agent.actor_critic import (
     PhasicActorCritic,
     SoftActorCritic,
     SoftActorCriticDiscrete,
+    TruncatedQuantileActorCritic,
     DeterministicActorCritic
 )

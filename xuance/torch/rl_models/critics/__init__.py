@@ -17,6 +17,7 @@ from .centralized_critics import (
     TwinDiscreteCentralizedActionValueCritic,
     CounterfactualCentralizedCritic
 )
+from .quantile_critics import QuantileEnsembleActionValueCritic
 
 __all__ = [
     "StateValueCritic",
@@ -33,5 +34,6 @@ __all__ = [
     "CentralizedActionValueCritic",
     "TwinCentralizedActionValueCritic",
     "TwinDiscreteCentralizedActionValueCritic",
-    "CounterfactualCentralizedCritic"
+    "CounterfactualCentralizedCritic",
+    "QuantileEnsembleActionValueCritic"
 ]

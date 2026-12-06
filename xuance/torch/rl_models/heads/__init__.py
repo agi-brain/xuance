@@ -4,7 +4,7 @@ from .actor_head import (
     SAC_GaussianActorHead,
     DeterministicActorHead
 )
-from .critic_head import ValueHead
+from .critic_head import ValueHead, QuantileValueHead
 from .q_head import (
     QValueHead,
     DuelingQValueHead,
