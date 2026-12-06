@@ -72,6 +72,7 @@
 - **DRQN**: Deep Recurrent Q-Netwrk [[论文](https://cdn.aaai.org/ocs/11673/11673-51288-1-PB.pdf)]
 - **QRDQN**: DQN with Quantile Regression [[论文](https://ojs.aaai.org/index.php/AAAI/article/view/11791)]
 - **C51**: Distributional Reinforcement Learning [[论文](http://proceedings.mlr.press/v70/bellemare17a/bellemare17a.pdf)]
+- **Rainbow**: Rainbow DQN [[论文](https://ojs.aaai.org/index.php/AAAI/article/view/11796)]
 - **PG**: Vanilla Policy Gradient [[论文](https://proceedings.neurips.cc/paper_files/paper/1999/file/464d828b85b0bed98e80ade0a5c43b0f-Paper.pdf)]
 - **NPG**: Natural Policy Gradient [[论文](https://proceedings.neurips.cc/paper_files/paper/2001/file/4b86abe48d358ecf194c56c69108433e-Paper.pdf)]
 - **TRPO**: Trust Region Policy Optimization [[论文](https://proceedings.mlr.press/v37/schulman15.pdf)]

@@ -65,3 +65,11 @@ qrdqn_agent
     :undoc-members:
     :show-inheritance:
 
+rainbowdqn_agent
+-----------------------------
+
+.. automodule:: xuance.torch.agents.qlearning_family.rainbowdqn_agent
+    :members:
+    :undoc-members:
+    :show-inheritance:
+

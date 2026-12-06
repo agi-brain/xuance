@@ -13,6 +13,7 @@ Deep Reinforcement Learning
     PER DQN <drl/perdqn>
     C51 <drl/c51>
     QR-DQN <drl/qrdqn>
+    Rainbow DQN <drl/rainbow>
     DRQN <drl/drqn>
     PG <drl/pg>
     NPG <drl/npg>
@@ -37,6 +38,7 @@ Deep Reinforcement Learning
 * :class:`PerDQN` : :doc:`DQN with Prioritized Experience Replay (PER DQN) <drl/perdqn>`.
 * :class:`C51` : :doc:`Categorical 51 DQN (C51) <drl/c51>`.
 * :class:`QRDQN` : :doc:`DQN with Quantile Regression (QR-DQN) <drl/qrdqn>`.
+* :class:`RainbowDQN` : :doc:`Rainbow DQN <drl/rainbow>`.
 * :class:`DRQN` : :doc:`Deep Recurrent Q-Network (DRQN) <drl/drqn>`.
 
 **Policy-based:**

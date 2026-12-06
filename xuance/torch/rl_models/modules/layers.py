@@ -1,5 +1,7 @@
+import math
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import numpy as np
 from typing import Optional, Sequence, Tuple, Type, Union, Callable, Any
 
@@ -156,3 +158,61 @@ class Moments(nn.Module):
         self.high = self._decay * self.high + (1 - self._decay) * high
         invscale = torch.max(1 / self._max, self.high - self.low)
         return self.low.detach(), invscale.detach()
+
+
+class NoisyLinear(nn.Module):
+    """Factorised Gaussian Noisy Linear layer (Fortunato et al., 2017)."""
+
+    def __init__(
+        self,
+        in_features: int,
+        out_features: int,
+        std_init: float = 0.5,
+        device: Optional[Union[str, int, torch.device]] = None,
+        dtype: Optional[torch.dtype] = None,
+    ) -> None:
+        super().__init__()
+        self.in_features = in_features
+        self.out_features = out_features
+        self.std_init = std_init
+
+        factory_kwargs = {"device": device, "dtype": dtype}
+        self.weight_mu = nn.Parameter(torch.empty((out_features, in_features), **factory_kwargs))
+        self.weight_sigma = nn.Parameter(torch.empty((out_features, in_features), **factory_kwargs))
+        self.register_buffer("weight_epsilon", torch.empty((out_features, in_features), **factory_kwargs))
+
+        self.bias_mu = nn.Parameter(torch.empty(out_features, **factory_kwargs))
+        self.bias_sigma = nn.Parameter(torch.empty(out_features, **factory_kwargs))
+        self.register_buffer("bias_epsilon", torch.empty(out_features, **factory_kwargs))
+
+        self.reset_parameters()
+        self.reset_noise()
+
+    def reset_parameters(self) -> None:
+        mu_range = 1.0 / math.sqrt(self.in_features)
+        self.weight_mu.data.uniform_(-mu_range, mu_range)
+        self.weight_sigma.data.fill_(self.std_init / math.sqrt(self.in_features))
+        self.bias_mu.data.uniform_(-mu_range, mu_range)
+        self.bias_sigma.data.fill_(self.std_init / math.sqrt(self.in_features))
+
+    @staticmethod
+    def _scale_noise(size: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
+        x = torch.randn(size, device=device, dtype=dtype)
+        return x.sign().mul_(x.abs().sqrt_())
+
+    def reset_noise(self) -> None:
+        device = self.weight_mu.device
+        dtype = self.weight_mu.dtype
+        epsilon_in = self._scale_noise(self.in_features, device=device, dtype=dtype)
+        epsilon_out = self._scale_noise(self.out_features, device=device, dtype=dtype)
+        self.weight_epsilon.copy_(torch.outer(epsilon_out, epsilon_in))
+        self.bias_epsilon.copy_(epsilon_out)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.training:
+            weight = self.weight_mu + self.weight_sigma * self.weight_epsilon
+            bias = self.bias_mu + self.bias_sigma * self.bias_epsilon
+        else:
+            weight = self.weight_mu
+            bias = self.bias_mu
+        return F.linear(x, weight, bias)
