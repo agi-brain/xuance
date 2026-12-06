@@ -6,7 +6,7 @@ from .policy_gradient import (
     PG_Learner, A2C_Learner, PPO_Learner, PPOKL_Learner, PPG_Learner, NPG_Learner, TRPO_Learner,
 
     # Off-policy
-    DDPG_Learner, TD3_Learner, SAC_Learner, SACDIS_Learner, PDQN_Learner, MPDQN_Learner, SPDQN_Learner,
+    DDPG_Learner, TD3_Learner, SAC_Learner, SACDIS_Learner, TQC_Learner, PDQN_Learner, MPDQN_Learner, SPDQN_Learner,
 )
 
 from .qlearning_family import (
@@ -50,6 +50,7 @@ REGISTRY_Learners = {
     "TD3_Learner": TD3_Learner,
     "SAC_Learner": SAC_Learner,
     "SACDIS_Learner": SACDIS_Learner,
+    "TQC_Learner": TQC_Learner,
     "PDQN_Learner": PDQN_Learner,
     "MPDQN_Learner": MPDQN_Learner,
     "SPDQN_Learner": SPDQN_Learner,
@@ -103,7 +104,7 @@ __all__ = [
     "REGISTRY_Learners", "Learner", "LearnerMAS", "OnPolicyMultiAgentLearner", "OffPolicyMultiAgentLearner",
 
     "PG_Learner", "A2C_Learner", "PPO_Learner", "PPOKL_Learner", "PPG_Learner", "DDPG_Learner", "TD3_Learner",
-    "SAC_Learner", "SACDIS_Learner", "PDQN_Learner", "MPDQN_Learner", "SPDQN_Learner", "NPG_Learner", "TRPO_Learner",
+    "SAC_Learner", "SACDIS_Learner", "TQC_Learner", "PDQN_Learner", "MPDQN_Learner", "SPDQN_Learner", "NPG_Learner", "TRPO_Learner",
 
     "DQN_Learner", "DuelDQN_Learner", "DDQN_Learner", "PerDQN_Learner", "C51_Learner", "QRDQN_Learner", "DRQN_Learner",
 

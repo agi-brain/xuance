@@ -3,6 +3,7 @@ from .actor_critic import (
     ActorCritic,
     SoftActorCritic,
     SoftActorCriticDiscrete,
+    TruncatedQuantileActorCritic,
     PhasicActorCritic,
     DeterministicActorCritic,
     TwinDelayedActorCritic

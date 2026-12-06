@@ -79,6 +79,7 @@
 - **A2C**: Advantage Actor Critic [[论文](http://proceedings.mlr.press/v48/mniha16.pdf)] [[源码](https://github.com/openai/baselines/tree/master/baselines/a2c)]
 - **SAC**: Soft Actor-Critic [[论文](http://proceedings.mlr.press/v80/haarnoja18b/haarnoja18b.pdf)] [[源码](http://github.com/haarnoja/sac)]
 - **SAC-Discrete**: Soft Actor-Critic for Discrete Actions [[论文](https://arxiv.org/pdf/1910.07207.pdf)] [[源码](https://github.com/p-christ/Deep-Reinforcement-Learning-Algorithms-with-PyTorch)]
+- **TQC**: Truncated Quantile Critics [[论文](https://proceedings.mlr.press/v119/kuznetsov20a/kuznetsov20a.pdf)] [[源码](https://github.com/SamsungLabs/tqc_pytorch)]
 - **PPO-Clip**: Proximal Policy Optimization with Clipped Objective [[论文](https://arxiv.org/pdf/1707.06347.pdf)] [[源码]( https://github.com/berkeleydeeprlcourse/homework/tree/master/hw4)]
 - **PPO-KL**: Proximal Policy Optimization with KL Divergence [[论文](https://arxiv.org/pdf/1707.06347.pdf)] [[源码]( https://github.com/berkeleydeeprlcourse/homework/tree/master/hw4)]
 - **DDPG**: Deep Deterministic Policy Gradient [[论文](https://arxiv.org/pdf/1509.02971.pdf)] [[源码](https://github.com/openai/baselines/tree/master/baselines/ddpg)]

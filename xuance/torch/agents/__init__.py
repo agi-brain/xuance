@@ -18,6 +18,7 @@ from .policy_gradient import (
     MPDQN_Agent,
     SPDQN_Agent,
     SAC_Agent,
+    TQC_Agent,
 )
 from .qlearning_family import (
     DQN_Agent,
@@ -81,6 +82,7 @@ REGISTRY_Agents = {
     "PPG": PPG_Agent,
     "DDPG": DDPG_Agent,
     "SAC": SAC_Agent,
+    "TQC": TQC_Agent,
     "TD3": TD3_Agent,
     "DQN": DQN_Agent,
     "Duel_DQN": DuelDQN_Agent,
@@ -157,6 +159,7 @@ __all__ = [
     "MPDQN_Agent",
     "SPDQN_Agent",
     "SAC_Agent",
+    "TQC_Agent",
     "DQN_Agent",
     "DuelDQN_Agent",
     "DDQN_Agent",

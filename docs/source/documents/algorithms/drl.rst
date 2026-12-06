@@ -22,6 +22,7 @@ Deep Reinforcement Learning
     PPO-KL <drl/ppokl>
     PPG <drl/ppg>
     SAC <drl/sac>
+    TQC <drl/tqc>
     DDPG <drl/ddpg>
     TD3 <drl/td3>
     P-DQN <drl/pdqn>
@@ -49,6 +50,7 @@ Deep Reinforcement Learning
 * :class:`PPOKL` : :doc:`Proximal Policy Optimization with KL Divergence (PPO-KL) <drl/ppokl>`.
 * :class:`PPG` : :doc:`Phasic Policy Gradient (PPG) <drl/ppg>`.
 * :class:`SAC` : :doc:`Soft Actor-Critic (SAC) <drl/sac>`.
+* :class:`TQC` : :doc:`Truncated Quantile Critics (TQC) <drl/tqc>`.
 * :class:`DDPG` : :doc:`Deep Deterministic Policy Gradient (DDPG) <drl/ddpg>`.
 * :class:`TD3` : :doc:`Twin Delayed Deep Deterministic Policy Gradient (TD3) <drl/td3>`.
 * :class:`PDQN` : :doc:`Parameterised Deep Q-Network (P-DQN) <drl/pdqn>`.
