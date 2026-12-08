@@ -68,6 +68,7 @@ setup(
         "rware": ["rware"],
         "vmas": ["vmas"],
         "citylearn": ["citylearn>=2.0.0"],
+        "sumo": ["sumo-rl>=1.4.0", "eclipse-sumo"],
         "einops": ["einops==0.8.1"],  # default version is 0.8.1 for ViT
     },
     install_requires=[

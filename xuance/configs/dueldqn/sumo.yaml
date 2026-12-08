@@ -1,0 +1,51 @@
+agent: "Duel_DQN"
+env_name: "SUMO"
+env_id: null  # Built-in preset (e.g. "2way-single-intersection", "single-intersection", "cologne1", "ingolstadt1") or null for default.
+env_seed: 1
+num_seconds: 3600
+delta_time: 5
+yellow_time: 2
+min_green: 5
+max_green: 50
+reward_fn: "diff-waiting-time"
+use_gui: False
+sumo_warnings: False
+sumo_kwargs: {}
+render: False
+vectorize: "DummyVecEnv"
+policy: "Duel_Q_network"
+representation: "Basic_MLP"
+learner: "DuelDQN_Learner"
+runner: "DRL"
+
+representation_hidden_size: [128, ]
+q_hidden_size: [128, ]
+activation: "relu"
+
+seed: 1
+parallels: 2
+buffer_size: 100000
+batch_size: 128
+learning_rate: 0.001
+gamma: 0.99
+
+start_greedy: 0.5
+end_greedy: 0.01
+decay_step_greedy: 50000
+sync_frequency: 50
+training_frequency: 1
+running_steps: 100000
+start_training: 500
+
+use_grad_clip: False
+grad_clip_norm: 0.5
+use_actions_mask: False
+use_obsnorm: False
+use_rewnorm: False
+obsnorm_range: 5
+rewnorm_range: 5
+
+eval_interval: 10000
+test_episode: 1
+log_dir: "logs/dueldqn/"
+model_dir: "models/dueldqn/"
