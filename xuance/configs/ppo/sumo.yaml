@@ -1,0 +1,56 @@
+agent: "PPO"  # Choice: PPO, PPO_KL
+env_name: "SUMO"
+env_id: null  # Built-in preset (e.g. "2way-single-intersection", "single-intersection", "cologne1", "ingolstadt1") or null for default.
+env_seed: 1
+num_seconds: 3600
+delta_time: 5
+yellow_time: 2
+min_green: 5
+max_green: 50
+reward_fn: "diff-waiting-time"
+use_gui: False
+sumo_warnings: False
+sumo_kwargs: {}
+render: False
+vectorize: "DummyVecEnv"
+learner: "PPO_Learner"  # Choice: PPO_Learner, PPOKL_Learner
+policy: "Categorical_AC"
+representation: "Basic_MLP"
+runner: "DRL"
+
+representation_hidden_size: [128, ]
+actor_hidden_size: [128, ]
+critic_hidden_size: [128, ]
+activation: "leaky_relu"
+
+seed: 1
+parallels: 2
+running_steps: 100000
+horizon_size: 256
+n_epochs: 8
+n_minibatch: 4
+learning_rate: 0.0004
+
+vf_coef: 0.5
+ent_coef: 0.01
+target_kl: 0.25
+kl_coef: 1.0
+clip_range: 0.2
+gamma: 0.99
+use_gae: True
+gae_lambda: 0.95
+use_advnorm: True
+
+use_grad_clip: True
+clip_type: 1
+grad_clip_norm: 0.5
+use_actions_mask: False
+use_obsnorm: True
+use_rewnorm: True
+obsnorm_range: 5
+rewnorm_range: 5
+
+eval_interval: 10000
+test_episode: 2
+log_dir: "logs/ppo/"
+model_dir: "models/ppo/"

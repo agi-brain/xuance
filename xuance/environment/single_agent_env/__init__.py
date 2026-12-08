@@ -44,6 +44,12 @@ try:
 except Exception as error:
     REGISTRY_ENV["CityLearn"] = str(error)
 
+try:
+    from xuance.environment.single_agent_env.sumo import SUMO_Env
+    REGISTRY_ENV['SUMO'] = SUMO_Env
+except Exception as error:
+    REGISTRY_ENV["SUMO"] = str(error)
+
 __all__ = [
     "REGISTRY_ENV",
 ]
