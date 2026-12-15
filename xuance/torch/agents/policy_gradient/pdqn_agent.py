@@ -71,6 +71,21 @@ class PDQN_Agent(Agent):
                                            batch_size=config.batch_size)
         self.learner = self._build_learner(self.config, self.model, self.callback)
 
+    def _get_agent_state(self) -> dict:
+        return {
+            "egreedy": float(self.egreedy),
+            "noise_scale": float(self.noise_scale),
+            "epsilon": float(self.epsilon),
+        }
+
+    def _load_agent_state(self, state: dict) -> None:
+        if "egreedy" in state and state["egreedy"] is not None:
+            self.egreedy = float(state["egreedy"])
+        if "noise_scale" in state and state["noise_scale"] is not None:
+            self.noise_scale = float(state["noise_scale"])
+        if "epsilon" in state and state["epsilon"] is not None:
+            self.epsilon = float(state["epsilon"])
+
     def _build_model(self) -> Module:
         # build representation.
         representation = self._build_representation(self.config.representation, self.observation_space, self.config)
@@ -156,7 +171,7 @@ class PDQN_Agent(Agent):
                                         train_steps=train_steps)
 
             self.memory.store(obs, acts, rewards, terminal, next_obs)
-            if self.current_step > self.start_training and self.current_step % self.training_frequency == 0:
+            if self._can_update_policy():
                 update_info = self.train_epochs(n_epochs=self.n_epochs)
                 self.log_infos(update_info, self.current_step)
                 train_info.update(update_info)

@@ -117,6 +117,18 @@ class OffPolicyAgent(Agent):
     def _build_model(self) -> Module:
         raise NotImplementedError
 
+    def _get_agent_state(self) -> dict:
+        return {
+            "e_greedy": self.e_greedy,
+            "noise_scale": self.noise_scale,
+        }
+
+    def _load_agent_state(self, state: dict) -> None:
+        if "e_greedy" in state and state["e_greedy"] is not None:
+            self.e_greedy = float(state["e_greedy"])
+        if "noise_scale" in state and state["noise_scale"] is not None:
+            self.noise_scale = float(state["noise_scale"])
+
     def _update_explore_factor(self):
         if self.e_greedy is not None:
             if self.e_greedy > self.end_greedy:
@@ -226,7 +238,7 @@ class OffPolicyAgent(Agent):
 
             self.memory.store(obs, actions, self._process_reward(rewards), terminals,
                               self._process_observation(next_obs))
-            if self.current_step > self.start_training and self.current_step % self.training_frequency == 0:
+            if self._can_update_policy():
                 update_info = self.train_epochs(n_epochs=self.n_epochs)
                 self.log_infos(update_info, self.current_step)
                 train_info.update(update_info)

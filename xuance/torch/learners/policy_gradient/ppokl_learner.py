@@ -29,6 +29,13 @@ class PPOKL_Learner(Learner):
         self.target_kl = config.target_kl
         self.kl_coef = config.kl_coef
 
+    def get_extra_state(self) -> dict:
+        return {"kl_coef": float(self.kl_coef)}
+
+    def load_extra_state(self, state: dict) -> None:
+        if "kl_coef" in state and state["kl_coef"] is not None:
+            self.kl_coef = float(state["kl_coef"])
+
     def estimate_total_iterations(self):
         """Estimated total number of training iterations"""
         buffer_size = self.config.horizon_size * self.config.parallels

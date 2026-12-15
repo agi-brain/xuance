@@ -29,6 +29,18 @@ class PPG_Learner(Learner):
         self.policy_iterations = 0
         self.value_iterations = 0
 
+    def get_extra_state(self) -> dict:
+        return {
+            "policy_iterations": int(self.policy_iterations),
+            "value_iterations": int(self.value_iterations),
+        }
+
+    def load_extra_state(self, state: dict) -> None:
+        if "policy_iterations" in state and state["policy_iterations"] is not None:
+            self.policy_iterations = int(state["policy_iterations"])
+        if "value_iterations" in state and state["value_iterations"] is not None:
+            self.value_iterations = int(state["value_iterations"])
+
     def estimate_total_iterations(self):
         """Estimated total number of training iterations"""
         buffer_size = self.config.horizon_size * self.config.parallels

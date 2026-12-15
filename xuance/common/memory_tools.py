@@ -85,6 +85,37 @@ def sample_batch(memory: Optional[Union[np.ndarray, dict]],
         return memory[index]
 
 
+def _slice_memory(memory: Optional[Union[np.ndarray, dict]],
+                  end_idx: int,
+                  axis: int = 1):
+    """Return a deep-copied slice ``[0:end_idx]`` along ``axis`` for array or dict memory."""
+    if memory is None:
+        return None
+    if isinstance(memory, dict):
+        return {k: _slice_memory(v, end_idx, axis=axis) for k, v in memory.items()}
+    slices = [slice(None)] * memory.ndim
+    slices[axis] = slice(0, end_idx)
+    return np.array(memory[tuple(slices)], copy=True)
+
+
+def _copy_memory_slice(target: Optional[Union[np.ndarray, dict]],
+                       src: Optional[Union[np.ndarray, dict]],
+                       end_idx: int,
+                       axis: int = 1):
+    """Copy ``[0:end_idx]`` along ``axis`` from ``src`` into pre-allocated ``target``."""
+    if end_idx <= 0 or target is None or src is None:
+        return
+    if isinstance(target, dict):
+        if not isinstance(src, dict):
+            raise ValueError("Expected dict source when copying into dict memory.")
+        for key in target.keys():
+            _copy_memory_slice(target[key], src.get(key), end_idx, axis=axis)
+        return
+    slices = [slice(None)] * target.ndim
+    slices[axis] = slice(0, end_idx)
+    target[tuple(slices)] = src[tuple(slices)]
+
+
 class Buffer(ABC):
     """
     Basic buffer single-agent DRL algorithms.
@@ -126,6 +157,16 @@ class Buffer(ABC):
     @property
     def full(self):
         return self.size >= self.n_size
+
+    @property
+    def sample_count(self) -> int:
+        """Total number of transitions currently stored in the buffer."""
+        return int(self.size * self.n_envs)
+
+    def can_sample(self, min_size: Optional[int] = None) -> bool:
+        """Return whether the buffer contains enough transitions to sample a batch."""
+        threshold = max(1, int(min_size if min_size is not None else getattr(self, "batch_size", 1)))
+        return self.size > 0 and self.sample_count >= threshold
 
     @abstractmethod
     def store(self, *args):
@@ -387,6 +428,42 @@ class DummyOffPolicyBuffer(Buffer):
         }
         return samples_dict
 
+    def state_dict(self) -> dict:
+        """Serialize valid replay buffer contents and metadata."""
+        return {
+            "buffer_type": type(self).__name__,
+            "n_envs": int(self.n_envs),
+            "buffer_size": int(self.buffer_size),
+            "n_size": int(self.n_size),
+            "ptr": int(self.ptr),
+            "size": int(self.size),
+            "observations": _slice_memory(self.observations, self.size, axis=1),
+            "next_observations": _slice_memory(self.next_observations, self.size, axis=1),
+            "actions": _slice_memory(self.actions, self.size, axis=1),
+            "rewards": _slice_memory(self.rewards, self.size, axis=1),
+            "terminals": _slice_memory(self.terminals, self.size, axis=1),
+            "auxiliary_infos": _slice_memory(self.auxiliary_infos, self.size, axis=1),
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore replay buffer contents from a dictionary returned by ``state_dict``."""
+        saved_n_envs = int(state["n_envs"])
+        saved_size = int(state["size"])
+        if saved_n_envs != self.n_envs:
+            raise ValueError(f"Replay buffer n_envs mismatch: expected {self.n_envs}, got {saved_n_envs}.")
+        if saved_size < 0 or saved_size > self.n_size:
+            raise ValueError(f"Replay buffer size {saved_size} exceeds capacity n_size={self.n_size}.")
+
+        self.clear()
+        self.ptr = int(state["ptr"]) % self.n_size
+        self.size = saved_size
+        _copy_memory_slice(self.observations, state.get("observations"), saved_size, axis=1)
+        _copy_memory_slice(self.next_observations, state.get("next_observations"), saved_size, axis=1)
+        _copy_memory_slice(self.actions, state.get("actions"), saved_size, axis=1)
+        _copy_memory_slice(self.rewards, state.get("rewards"), saved_size, axis=1)
+        _copy_memory_slice(self.terminals, state.get("terminals"), saved_size, axis=1)
+        _copy_memory_slice(self.auxiliary_infos, state.get("auxiliary_infos"), saved_size, axis=1)
+
 
 class RecurrentOffPolicyBuffer(Buffer):
     """
@@ -424,8 +501,13 @@ class RecurrentOffPolicyBuffer(Buffer):
     def full(self):
         return self.size >= self.n_size
 
-    def can_sample(self):
-        return self.size >= self.batch_size
+    @property
+    def sample_count(self) -> int:
+        return int(self.size)
+
+    def can_sample(self, min_size: Optional[int] = None) -> bool:
+        threshold = max(1, int(min_size if min_size is not None else self.batch_size))
+        return self.size >= threshold
 
     def clear(self, *args):
         self.memory = deque(maxlen=self.n_size)
@@ -467,6 +549,44 @@ class RecurrentOffPolicyBuffer(Buffer):
             'batch_size': self.batch_size,
         }
         return samples_dict
+
+    def state_dict(self) -> dict:
+        """Serialize episode buffer deque and metadata."""
+        return {
+            "buffer_type": type(self).__name__,
+            "n_envs": int(self.n_envs),
+            "buffer_size": int(self.buffer_size),
+            "n_size": int(self.n_size),
+            "ptr": int(self.ptr),
+            "size": int(self.size),
+            "episode_length": int(self.episode_length),
+            "lookup_length": int(self.lookup_length),
+            "episodes": [
+                {
+                    "obs": list(ep.obs),
+                    "action": list(ep.action),
+                    "reward": list(ep.reward),
+                    "done": list(ep.done),
+                }
+                for ep in self.memory
+            ],
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore episode buffer deque from a dictionary returned by ``state_dict``."""
+        episodes = state.get("episodes", [])
+        if len(episodes) > self.n_size:
+            raise ValueError(f"Episode buffer length {len(episodes)} exceeds n_size={self.n_size}.")
+        self.clear()
+        for ep_data in episodes:
+            ep = EpisodeBuffer()
+            ep.obs = list(ep_data["obs"])
+            ep.action = list(ep_data["action"])
+            ep.reward = list(ep_data["reward"])
+            ep.done = list(ep_data["done"])
+            self.memory.append(ep)
+        self.ptr = int(state["ptr"]) % self.n_size
+        self.size = min(int(state["size"]), len(self.memory))
 
 
 class PerOffPolicyBuffer(Buffer):
@@ -598,6 +718,72 @@ class PerOffPolicyBuffer(Buffer):
 
                 self._max_priority[i] = max(self._max_priority[i], priority)
 
+    def can_sample(self, min_size: Optional[int] = None) -> bool:
+        threshold = max(1, int(min_size if min_size is not None else self.batch_size))
+        return self.size >= 2 and self.sample_count >= threshold
+
+    def state_dict(self) -> dict:
+        """Serialize prioritized replay buffer data and segment-tree leaf priorities."""
+        leaf_priorities = [
+            np.array([self._it_sum[i][j] for j in range(self.size)], dtype=np.float64)
+            for i in range(self.n_envs)
+        ]
+        return {
+            "buffer_type": type(self).__name__,
+            "n_envs": int(self.n_envs),
+            "buffer_size": int(self.buffer_size),
+            "n_size": int(self.n_size),
+            "ptr": int(self.ptr),
+            "size": int(self.size),
+            "_alpha": float(self._alpha),
+            "_max_priority": np.array(self._max_priority, copy=True),
+            "observations": _slice_memory(self.observations, self.size, axis=1),
+            "next_observations": _slice_memory(self.next_observations, self.size, axis=1),
+            "actions": _slice_memory(self.actions, self.size, axis=1),
+            "rewards": _slice_memory(self.rewards, self.size, axis=1),
+            "terminals": _slice_memory(self.terminals, self.size, axis=1),
+            "leaf_priorities": leaf_priorities,
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore prioritized replay buffer data and segment-tree priorities."""
+        saved_n_envs = int(state["n_envs"])
+        saved_size = int(state["size"])
+        if saved_n_envs != self.n_envs:
+            raise ValueError(f"PER buffer n_envs mismatch: expected {self.n_envs}, got {saved_n_envs}.")
+        if saved_size < 0 or saved_size > self.n_size:
+            raise ValueError(f"PER buffer size {saved_size} exceeds capacity n_size={self.n_size}.")
+
+        self.observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
+        self.next_observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
+        self.actions = create_memory(space2shape(self.action_space), self.n_envs, self.n_size)
+        self.rewards = create_memory((), self.n_envs, self.n_size)
+        self.terminals = create_memory((), self.n_envs, self.n_size)
+
+        it_capacity = 1
+        while it_capacity < self.n_size:
+            it_capacity *= 2
+        self._it_sum = [SumSegmentTree(it_capacity) for _ in range(self.n_envs)]
+        self._it_min = [MinSegmentTree(it_capacity) for _ in range(self.n_envs)]
+
+        self._alpha = float(state.get("_alpha", self._alpha))
+        self._max_priority = np.array(state.get("_max_priority", np.ones((self.n_envs,))), copy=True)
+        self.ptr = int(state["ptr"]) % self.n_size
+        self.size = saved_size
+
+        _copy_memory_slice(self.observations, state.get("observations"), saved_size, axis=1)
+        _copy_memory_slice(self.next_observations, state.get("next_observations"), saved_size, axis=1)
+        _copy_memory_slice(self.actions, state.get("actions"), saved_size, axis=1)
+        _copy_memory_slice(self.rewards, state.get("rewards"), saved_size, axis=1)
+        _copy_memory_slice(self.terminals, state.get("terminals"), saved_size, axis=1)
+
+        leaf_priorities = state.get("leaf_priorities", [])
+        for i in range(min(self.n_envs, len(leaf_priorities))):
+            for j, p_alpha in enumerate(leaf_priorities[i][:saved_size]):
+                p_val = float(p_alpha)
+                self._it_sum[i][j] = p_val
+                self._it_min[i][j] = p_val
+
 
 def _create_flat_memory(shape: Optional[Union[tuple, dict]],
                         capacity: int,
@@ -690,6 +876,14 @@ class PerNStepOffPolicyBuffer(Buffer):
     @property
     def full(self):
         return self.size >= self.buffer_size
+
+    @property
+    def sample_count(self) -> int:
+        return int(self.size)
+
+    def can_sample(self, min_size: Optional[int] = None) -> bool:
+        threshold = max(1, int(min_size if min_size is not None else self.batch_size))
+        return self.size >= threshold
 
     def clear(self):
         self.ptr = 0
@@ -801,6 +995,63 @@ class PerNStepOffPolicyBuffer(Buffer):
             self._it_sum[idx_int] = p_alpha
             self._it_min[idx_int] = p_alpha
             self._max_priority = max(self._max_priority, p)
+
+    def state_dict(self) -> dict:
+        """Serialize n-step prioritized replay buffer data, segment tree, and pending n-step queues."""
+        leaf_priorities = np.array([self._it_sum[j] for j in range(self.size)], dtype=np.float64)
+        return {
+            "buffer_type": type(self).__name__,
+            "n_envs": int(self.n_envs),
+            "buffer_size": int(self.buffer_size),
+            "ptr": int(self.ptr),
+            "size": int(self.size),
+            "_alpha": float(self._alpha),
+            "n_step": int(self.n_step),
+            "gamma": float(self.gamma),
+            "_priority_eps": float(self._priority_eps),
+            "_max_priority": float(self._max_priority),
+            "observations": _slice_memory(self.observations, self.size, axis=0),
+            "next_observations": _slice_memory(self.next_observations, self.size, axis=0),
+            "actions": _slice_memory(self.actions, self.size, axis=0),
+            "rewards": _slice_memory(self.rewards, self.size, axis=0),
+            "terminals": _slice_memory(self.terminals, self.size, axis=0),
+            "discounts": _slice_memory(self.discounts, self.size, axis=0),
+            "leaf_priorities": leaf_priorities,
+            "_n_step_buffers": [list(buf) for buf in self._n_step_buffers],
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore n-step prioritized replay buffer data, segment tree, and pending n-step queues."""
+        saved_n_envs = int(state["n_envs"])
+        saved_size = int(state["size"])
+        if saved_n_envs != self.n_envs:
+            raise ValueError(f"PerNStep buffer n_envs mismatch: expected {self.n_envs}, got {saved_n_envs}.")
+        if saved_size < 0 or saved_size > self.buffer_size:
+            raise ValueError(f"PerNStep buffer size {saved_size} exceeds buffer_size={self.buffer_size}.")
+
+        self.clear()
+        self.ptr = int(state["ptr"]) % self.buffer_size
+        self.size = saved_size
+        self._max_priority = float(state.get("_max_priority", 1.0))
+
+        _copy_memory_slice(self.observations, state.get("observations"), saved_size, axis=0)
+        _copy_memory_slice(self.next_observations, state.get("next_observations"), saved_size, axis=0)
+        _copy_memory_slice(self.actions, state.get("actions"), saved_size, axis=0)
+        _copy_memory_slice(self.rewards, state.get("rewards"), saved_size, axis=0)
+        _copy_memory_slice(self.terminals, state.get("terminals"), saved_size, axis=0)
+        _copy_memory_slice(self.discounts, state.get("discounts"), saved_size, axis=0)
+
+        leaf_priorities = state.get("leaf_priorities", [])
+        for j, p_alpha in enumerate(leaf_priorities[:saved_size]):
+            p_val = float(p_alpha)
+            self._it_sum[j] = p_val
+            self._it_min[j] = p_val
+
+        saved_n_step = state.get("_n_step_buffers")
+        if saved_n_step is not None:
+            self._n_step_buffers = [deque(buf) for buf in saved_n_step[:self.n_envs]]
+            while len(self._n_step_buffers) < self.n_envs:
+                self._n_step_buffers.append(deque())
 
 
 class PerNStepOffPolicyBuffer_Atari(PerNStepOffPolicyBuffer):

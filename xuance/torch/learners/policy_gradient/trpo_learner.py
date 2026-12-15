@@ -115,6 +115,13 @@ class TRPO_Learner(Learner):
         self.actor_params: List[nn.Parameter] = [p for p in self.model.actor.parameters() if p.requires_grad]
         self.critic_iterations = 0
 
+    def get_extra_state(self) -> dict:
+        return {"critic_iterations": int(self.critic_iterations)}
+
+    def load_extra_state(self, state: dict) -> None:
+        if "critic_iterations" in state and state["critic_iterations"] is not None:
+            self.critic_iterations = int(state["critic_iterations"])
+
     def estimate_total_iterations(self):
         """Estimate total number of critic optimization steps for LR scheduling."""
         buffer_size = max(1, self.config.horizon_size * self.config.parallels)

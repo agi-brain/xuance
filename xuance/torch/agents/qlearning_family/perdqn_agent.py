@@ -40,6 +40,16 @@ class PerDQN_Agent(DQN_Agent):
                                          alpha=config.PER_alpha)
         self.learner = self._build_learner(self.config, self.model, self.callback)
 
+    def _get_agent_state(self) -> dict:
+        state = super()._get_agent_state()
+        state["PER_beta"] = float(self.PER_beta)
+        return state
+
+    def _load_agent_state(self, state: dict) -> None:
+        super()._load_agent_state(state)
+        if "PER_beta" in state and state["PER_beta"] is not None:
+            self.PER_beta = float(state["PER_beta"])
+
     def train_epochs(self, n_epochs=1):
         train_info = {}
         for _ in range(n_epochs):
@@ -65,7 +75,7 @@ class PerDQN_Agent(DQN_Agent):
                                         train_steps=train_steps)
 
             self.memory.store(obs, acts, self._process_reward(rewards), terminals, self._process_observation(next_obs))
-            if self.current_step > self.start_training and self.current_step % self.training_frequency == 0:
+            if self._can_update_policy():
                 update_info = self.train_epochs(n_epochs=self.n_epochs)
                 self.log_infos(update_info, self.current_step)
                 train_info.update(update_info)

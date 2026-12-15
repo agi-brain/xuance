@@ -85,6 +85,31 @@ def sample_batch(memory: Optional[Union[Tensor, dict]],
         return memory[index]
 
 
+def _slice_tensor_memory(memory: Optional[Union[Tensor, dict]], end_idx: int):
+    """Clone valid tensor slice ``[:, :end_idx]`` onto CPU for serialization."""
+    if memory is None:
+        return None
+    if isinstance(memory, dict):
+        return {k: _slice_tensor_memory(v, end_idx) for k, v in memory.items()}
+    return memory[:, :end_idx].detach().cpu().clone()
+
+
+def _copy_tensor_memory_slice(target: Optional[Union[Tensor, dict]],
+                              src: Optional[Union[Tensor, dict]],
+                              end_idx: int,
+                              device: torch.device):
+    """Copy ``[:, :end_idx]`` from CPU/tensor ``src`` into ``target`` on ``device``."""
+    if end_idx <= 0 or target is None or src is None:
+        return
+    if isinstance(target, dict):
+        if not isinstance(src, dict):
+            raise ValueError("Expected dict source when copying into dict tensor memory.")
+        for key in target.keys():
+            _copy_tensor_memory_slice(target[key], src.get(key), end_idx, device)
+        return
+    target[:, :end_idx] = src[:, :end_idx].to(device=device, dtype=target.dtype)
+
+
 class TensorBuffer(ABC):
     """
     Basic buffer single-agent DRL algorithms.
@@ -128,6 +153,16 @@ class TensorBuffer(ABC):
     @property
     def full(self):
         return self.size >= self.n_size
+
+    @property
+    def sample_count(self) -> int:
+        """Total number of transitions currently stored in the tensor buffer."""
+        return int(self.size * self.num_envs)
+
+    def can_sample(self, min_size: Optional[int] = None) -> bool:
+        """Return whether the tensor buffer contains enough transitions to sample a batch."""
+        threshold = max(1, int(min_size if min_size is not None else getattr(self, "batch_size", 1)))
+        return self.size > 0 and self.sample_count >= threshold
 
     @abstractmethod
     def store(self, *args):
@@ -340,6 +375,42 @@ class TensorOffPolicyBuffer(TensorBuffer):
             'batch_size': bs,
         }
         return samples_dict
+
+    def state_dict(self) -> dict:
+        """Serialize valid tensor replay buffer contents on CPU."""
+        return {
+            "buffer_type": type(self).__name__,
+            "n_envs": int(self.n_envs),
+            "buffer_size": int(self.buffer_size),
+            "n_size": int(self.n_size),
+            "ptr": int(self.ptr),
+            "size": int(self.size),
+            "observations": _slice_tensor_memory(self.observations, self.size),
+            "next_observations": _slice_tensor_memory(self.next_observations, self.size),
+            "actions": _slice_tensor_memory(self.actions, self.size),
+            "rewards": _slice_tensor_memory(self.rewards, self.size),
+            "terminals": _slice_tensor_memory(self.terminals, self.size),
+            "auxiliary_infos": _slice_tensor_memory(self.auxiliary_infos, self.size),
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore tensor replay buffer contents onto ``self.device``."""
+        saved_n_envs = int(state["n_envs"])
+        saved_size = int(state["size"])
+        if saved_n_envs != self.n_envs:
+            raise ValueError(f"Tensor buffer n_envs mismatch: expected {self.n_envs}, got {saved_n_envs}.")
+        if saved_size < 0 or saved_size > self.n_size:
+            raise ValueError(f"Tensor buffer size {saved_size} exceeds capacity n_size={self.n_size}.")
+
+        self.clear()
+        self.ptr = int(state["ptr"]) % self.n_size
+        self.size = saved_size
+        _copy_tensor_memory_slice(self.observations, state.get("observations"), saved_size, self.device)
+        _copy_tensor_memory_slice(self.next_observations, state.get("next_observations"), saved_size, self.device)
+        _copy_tensor_memory_slice(self.actions, state.get("actions"), saved_size, self.device)
+        _copy_tensor_memory_slice(self.rewards, state.get("rewards"), saved_size, self.device)
+        _copy_tensor_memory_slice(self.terminals, state.get("terminals"), saved_size, self.device)
+        _copy_tensor_memory_slice(self.auxiliary_infos, state.get("auxiliary_infos"), saved_size, self.device)
 
 
 class TensorOffPolicyBufferAtari(TensorOffPolicyBuffer):

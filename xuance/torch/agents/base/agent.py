@@ -1,4 +1,5 @@
 import os
+import random
 import torch
 import wandb
 import socket
@@ -16,10 +17,69 @@ from xuance.environment import DummyVecEnv, SubprocVecEnv, space2shape
 from torch.utils.tensorboard import SummaryWriter
 from torch.distributed import destroy_process_group
 from xuance.torch import REGISTRY_Representation, REGISTRY_Learners, Module
+from xuance.torch.learners.base.drl_learner import _torch_map_location, _restore_torch_rng_states
 from xuance.torch.utils import (NormalizeFunctions, InitializeFunctions, ActivationFunctions,
                                 init_distributed_mode, set_seed,
                                 set_device,
                                 TensorEnvWrapper, TensorRunningMeanStd)
+
+
+def _to_numpy_stat(val):
+    """Convert a scalar, numpy array, tensor, or dict of stats into CPU numpy/python form."""
+    if isinstance(val, dict):
+        return {k: _to_numpy_stat(v) for k, v in val.items()}
+    if isinstance(val, torch.Tensor):
+        return val.detach().cpu().numpy().copy()
+    if isinstance(val, np.ndarray):
+        return np.array(val, copy=True)
+    return float(val)
+
+
+def _serialize_rms(rms) -> Optional[dict]:
+    """Serialize ``RunningMeanStd`` or ``TensorRunningMeanStd`` statistics."""
+    if rms is None:
+        return None
+    return {
+        "count": _to_numpy_stat(rms.count),
+        "mean": _to_numpy_stat(rms.mean),
+        "var": _to_numpy_stat(rms.var),
+    }
+
+
+def _assign_stat_value(target, src):
+    """Restore a scalar, numpy array, tensor, or dict stat into ``target``."""
+    if isinstance(target, dict):
+        for k in target.keys():
+            if k in src:
+                target[k] = _assign_stat_value(target[k], src[k])
+        return target
+    if isinstance(target, torch.Tensor):
+        return torch.as_tensor(src, dtype=target.dtype, device=target.device).clone()
+    if isinstance(target, np.ndarray):
+        return np.array(src, dtype=target.dtype, copy=True)
+    return float(src)
+
+
+def _restore_rms(rms, state: Optional[dict]) -> None:
+    """Restore ``RunningMeanStd`` or ``TensorRunningMeanStd`` statistics from ``state``."""
+    if rms is None or not state:
+        return
+    if "count" in state:
+        rms.count = _assign_stat_value(rms.count, state["count"])
+    if "mean" in state:
+        rms.mean = _assign_stat_value(rms.mean, state["mean"])
+    if "var" in state:
+        rms.var = _assign_stat_value(rms.var, state["var"])
+
+
+def _atomic_torch_save(obj, file_path: str) -> None:
+    """Write a torch object atomically via a temporary file in the same directory."""
+    parent_dir = os.path.dirname(file_path)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    tmp_path = f"{file_path}.tmp"
+    torch.save(obj, tmp_path)
+    os.replace(tmp_path, file_path)
 
 
 class Agent(ABC):
@@ -192,6 +252,7 @@ class Agent(ABC):
         self.model: Optional[Module] = None
         self.learner: Optional[Module] = None
         self.memory: Optional[object] = None
+        self._buffer_restored: bool = True
         self.callback = callback or BaseCallback()
 
         self.meta_data = dict(algo=self.config.agent, env=self.config.env_name, env_id=self.config.env_id,
@@ -211,9 +272,7 @@ class Agent(ABC):
         # save the observation status
         if self.use_obsnorm:
             obs_norm_path = os.path.join(model_path, "obs_rms.npy")
-            observation_stat = {'count': self.obs_rms.count,
-                                'mean': self.obs_rms.mean,
-                                'var': self.obs_rms.var}
+            observation_stat = _serialize_rms(self.obs_rms)
             np.save(obs_norm_path, observation_stat)
 
     def load_model(self, path, model=None):
@@ -224,11 +283,239 @@ class Agent(ABC):
             obs_norm_path = os.path.join(path_loaded, "obs_rms.npy")
             if os.path.exists(obs_norm_path):
                 observation_stat = np.load(obs_norm_path, allow_pickle=True).item()
-                self.obs_rms.count = observation_stat['count']
-                self.obs_rms.mean = observation_stat['mean']
-                self.obs_rms.var = observation_stat['var']
+                _restore_rms(self.obs_rms, observation_stat)
             else:
                 raise RuntimeError(f"Failed to load observation status file 'obs_rms.npy' from {obs_norm_path}!")
+
+    def _get_agent_state(self) -> dict:
+        """Return subclass-specific agent runtime state for checkpointing."""
+        return {}
+
+    def _load_agent_state(self, state: dict) -> None:
+        """Restore subclass-specific agent runtime state from checkpoint."""
+        return
+
+    def _can_update_policy(self) -> bool:
+        """Return whether step schedule and replay buffer readiness allow policy updates."""
+        if not (self.current_step > self.start_training and self.current_step % self.training_frequency == 0):
+            return False
+        if self.memory is None:
+            return True
+        min_size = None
+        if not getattr(self, "_buffer_restored", True):
+            min_size = getattr(self.config, "resume_warmup_steps", None)
+        if hasattr(self.memory, "can_sample"):
+            return bool(self.memory.can_sample(min_size=min_size))
+        return getattr(self.memory, "size", 0) > 0
+
+    @staticmethod
+    def _resolve_checkpoint_save_path(checkpoint_path: Optional[str],
+                                      checkpoint_name: str,
+                                      default_dir: str) -> str:
+        """Resolve destination file path for ``save_checkpoint``."""
+        if checkpoint_path is None:
+            return os.path.join(default_dir, checkpoint_name)
+        path_str = str(checkpoint_path)
+        if path_str.endswith((".pt", ".pth")):
+            return path_str
+        return os.path.join(path_str, checkpoint_name)
+
+    @staticmethod
+    def _resolve_checkpoint_load_path(checkpoint_path: str,
+                                      checkpoint_name: Optional[str] = None) -> str:
+        """Resolve an existing checkpoint file from a file path, directory, or seed root."""
+        target = os.path.join(checkpoint_path, checkpoint_name) if checkpoint_name is not None else str(checkpoint_path)
+        if os.path.isfile(target):
+            return target
+        if checkpoint_name is None and os.path.isdir(target):
+            for candidate_name in ("latest_checkpoint.pt", "checkpoint.pt"):
+                candidate = os.path.join(target, candidate_name)
+                if os.path.isfile(candidate):
+                    return candidate
+            seed_dirs = sorted(
+                d for d in os.listdir(target)
+                if "seed_" in d and os.path.isdir(os.path.join(target, d))
+            )
+            if seed_dirs:
+                latest_seed_dir = os.path.join(target, seed_dirs[-1])
+                for candidate_name in ("latest_checkpoint.pt", "checkpoint.pt"):
+                    candidate = os.path.join(latest_seed_dir, candidate_name)
+                    if os.path.isfile(candidate):
+                        return candidate
+        raise FileNotFoundError(f"Could not locate checkpoint file from '{target}'.")
+
+    def save_checkpoint(self,
+                        checkpoint_path: Optional[str] = None,
+                        checkpoint_name: str = "checkpoint.pt",
+                        save_buffer: bool = False,
+                        extra_state: Optional[dict] = None) -> str:
+        """Save complete single-agent training state for exact resume.
+
+        Args:
+            checkpoint_path: Destination ``.pt``/``.pth`` file path or directory.
+                Defaults to ``self.model_dir_save``.
+            checkpoint_name: Filename used when ``checkpoint_path`` is a directory or None.
+            save_buffer: Whether to persist the replay buffer into a sibling file
+                (only applies when ``self.memory`` implements ``state_dict``).
+            extra_state: Optional caller/runner metadata stored inside the checkpoint.
+
+        Returns:
+            str: Absolute/resolved path to the saved checkpoint file (empty on non-zero rank).
+        """
+        if self.distributed_training and self.rank > 0:
+            return ""
+
+        resolved_path = self._resolve_checkpoint_save_path(checkpoint_path, checkpoint_name, self.model_dir_save)
+        ckpt_dir = os.path.dirname(resolved_path)
+        stem = Path(resolved_path).stem
+
+        has_replay_buffer = False
+        replay_buffer_file = None
+        if save_buffer and self.memory is not None and hasattr(self.memory, "state_dict"):
+            replay_buffer_file = f"{stem}_replay_buffer.pt"
+            buffer_path = os.path.join(ckpt_dir, replay_buffer_file) if ckpt_dir else replay_buffer_file
+            _atomic_torch_save(self.memory.state_dict(), buffer_path)
+            has_replay_buffer = True
+
+        checkpoint = {
+            "checkpoint_version": 1,
+            "algo": getattr(self.config, "agent", None),
+            "current_step": int(self.current_step),
+            "current_episode": np.array(self.current_episode, dtype=np.int32, copy=True),
+            "returns": _to_numpy_stat(self.returns),
+            "obs_rms": _serialize_rms(self.obs_rms),
+            "ret_rms": _serialize_rms(self.ret_rms),
+            "learner": self.learner.state_dict() if self.learner is not None else {},
+            "agent_state": self._get_agent_state(),
+            "rng_state": {
+                "python": random.getstate(),
+                "numpy": np.random.get_state(),
+                "torch": torch.get_rng_state(),
+                "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+            },
+            "has_replay_buffer": has_replay_buffer,
+            "replay_buffer_file": replay_buffer_file,
+            "extra_state": extra_state or {},
+        }
+        _atomic_torch_save(checkpoint, resolved_path)
+        return resolved_path
+
+    def load_checkpoint(self,
+                        checkpoint_path: str,
+                        checkpoint_name: Optional[str] = None,
+                        load_optimizer: bool = True,
+                        load_scheduler: bool = True,
+                        load_rng: bool = True,
+                        load_buffer: Optional[bool] = None) -> dict:
+        """Restore complete single-agent training state from a checkpoint file.
+
+        Args:
+            checkpoint_path: Path to a checkpoint file, checkpoint directory, or seed root.
+            checkpoint_name: Optional filename within ``checkpoint_path``.
+            load_optimizer: Whether to restore optimizer states.
+            load_scheduler: Whether to restore LR scheduler states.
+            load_rng: Whether to restore Python/NumPy/PyTorch RNG states.
+            load_buffer: ``None`` restores the sibling replay buffer if recorded;
+                ``True`` requires/attempts restoration; ``False`` skips buffer loading.
+
+        Returns:
+            dict: The ``extra_state`` dictionary stored in the checkpoint.
+        """
+        resolved_path = self._resolve_checkpoint_load_path(checkpoint_path, checkpoint_name)
+        checkpoint = torch.load(
+            resolved_path,
+            map_location=_torch_map_location(self.device),
+            weights_only=False,
+        )
+
+        if self.learner is not None and "learner" in checkpoint:
+            self.learner.load_state_dict(
+                checkpoint["learner"],
+                load_optimizer=load_optimizer,
+                load_scheduler=load_scheduler,
+            )
+
+        self.current_step = int(checkpoint.get("current_step", 0))
+
+        if "current_episode" in checkpoint and checkpoint["current_episode"] is not None:
+            saved_ep = np.asarray(checkpoint["current_episode"], dtype=np.int32)
+            if saved_ep.shape == self.current_episode.shape:
+                self.current_episode = saved_ep.copy()
+            else:
+                self.current_episode.fill(0)
+                n_copy = min(self.current_episode.size, saved_ep.size)
+                self.current_episode.flat[:n_copy] = saved_ep.flat[:n_copy]
+
+        if "returns" in checkpoint and checkpoint["returns"] is not None:
+            saved_ret = np.asarray(checkpoint["returns"], dtype=np.float32)
+            if self.is_tensor_memory:
+                restored_ret = torch.zeros(size=(self.n_envs,), dtype=torch.float32, device=self.device)
+                n_copy = min(self.n_envs, saved_ret.size)
+                restored_ret[:n_copy] = torch.as_tensor(
+                    saved_ret.reshape(-1)[:n_copy], dtype=torch.float32, device=self.device
+                )
+                self.returns = restored_ret
+            else:
+                if saved_ret.shape == self.returns.shape:
+                    self.returns = saved_ret.copy()
+                else:
+                    self.returns.fill(0.0)
+                    n_copy = min(self.returns.size, saved_ret.size)
+                    self.returns.flat[:n_copy] = saved_ret.flat[:n_copy]
+
+        _restore_rms(self.obs_rms, checkpoint.get("obs_rms"))
+        _restore_rms(self.ret_rms, checkpoint.get("ret_rms"))
+        self._load_agent_state(checkpoint.get("agent_state") or {})
+
+        if load_rng and "rng_state" in checkpoint and checkpoint["rng_state"] is not None:
+            rng_state = checkpoint["rng_state"]
+            if rng_state.get("python") is not None:
+                random.setstate(rng_state["python"])
+            if rng_state.get("numpy") is not None:
+                np.random.set_state(rng_state["numpy"])
+            _restore_torch_rng_states(
+                rng_state=rng_state.get("torch"),
+                cuda_rng_state=rng_state.get("cuda"),
+            )
+
+        should_load_buffer = (
+            bool(checkpoint.get("has_replay_buffer", False))
+            if load_buffer is None
+            else bool(load_buffer)
+        )
+        replay_buffer_file = checkpoint.get("replay_buffer_file")
+        if (
+            should_load_buffer
+            and replay_buffer_file
+            and self.memory is not None
+            and hasattr(self.memory, "load_state_dict")
+        ):
+            ckpt_dir = os.path.dirname(resolved_path)
+            buffer_path = os.path.join(ckpt_dir, replay_buffer_file) if ckpt_dir else replay_buffer_file
+            if not os.path.isfile(buffer_path):
+                raise FileNotFoundError(
+                    f"Checkpoint expects replay buffer file '{buffer_path}', but it was not found."
+                )
+            buffer_state = torch.load(buffer_path, map_location="cpu", weights_only=False)
+            self.memory.load_state_dict(buffer_state)
+            self._buffer_restored = True
+        else:
+            self._buffer_restored = False
+            if (
+                self.memory is not None
+                and hasattr(self.memory, "state_dict")
+                and hasattr(self.memory, "can_sample")
+                and self.current_step > 0
+                and not self.memory.can_sample()
+                and self.rank == 0
+            ):
+                print(
+                    f"Resumed at step {self.current_step} without replay buffer; "
+                    f"policy updates will wait until minimum warmup samples are collected."
+                )
+
+        print(f"Successfully loaded checkpoint from '{resolved_path}'.")
+        return checkpoint.get("extra_state") or {}
 
     def log_infos(self, info: dict, x_index: int):
         """

@@ -242,6 +242,7 @@ Contents
    documents/usage/installation
    documents/usage/basic_usage
    documents/usage/further_usage
+   documents/usage/checkpoint_resume
    documents/usage/custom_env
    documents/usage/custom_algorithm
    documents/usage/custom_callback

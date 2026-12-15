@@ -38,6 +38,24 @@ class SACDIS_Learner(Learner):
             self.alpha = self.log_alpha.exp()
             self.alpha_optimizer = torch.optim.Adam([self.log_alpha], lr=config.learning_rate_actor)
 
+    def get_extra_state(self) -> dict:
+        if not self.use_automatic_entropy_tuning:
+            return {}
+        return {
+            "log_alpha": self.log_alpha.detach().clone(),
+            "alpha_optimizer": self.alpha_optimizer.state_dict(),
+        }
+
+    def load_extra_state(self, state: dict) -> None:
+        if not self.use_automatic_entropy_tuning:
+            return
+        if "log_alpha" in state and state["log_alpha"] is not None:
+            with torch.no_grad():
+                self.log_alpha.copy_(state["log_alpha"].to(device=self.log_alpha.device, dtype=self.log_alpha.dtype))
+            self.alpha = self.log_alpha.exp()
+        if "alpha_optimizer" in state and state["alpha_optimizer"] is not None:
+            self.alpha_optimizer.load_state_dict(state["alpha_optimizer"])
+
     def update(self, **samples):
         self.iterations += 1
         obs_batch = torch.as_tensor(samples['obs'], device=self.device)

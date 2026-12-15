@@ -33,6 +33,16 @@ class DRQN_Agent(OffPolicyAgent):
         self.learner = self._build_learner(self.config, self.model, self.callback)  # build learner
         self.lstm = True if config.rnn == "LSTM" else False
 
+    def _get_agent_state(self) -> dict:
+        state = super()._get_agent_state()
+        state["egreedy"] = float(self.egreedy)
+        return state
+
+    def _load_agent_state(self, state: dict) -> None:
+        super()._load_agent_state(state)
+        if "egreedy" in state and state["egreedy"] is not None:
+            self.egreedy = float(state["egreedy"])
+
     def _build_memory(self, auxiliary_info_shape=None):
         self.atari = True if self.config.env_name == "Atari" else False
         Buffer = RecurrentOffPolicyBuffer(self.observation_space,
@@ -100,7 +110,7 @@ class DRQN_Agent(OffPolicyAgent):
                                         terminals=terminals, truncations=truncations, infos=infos,
                                         train_steps=train_steps, rnn_states=self.rnn_states)
 
-            if (self.current_step > self.start_training) and (self.current_step % self.training_frequency == 0):
+            if self._can_update_policy():
                 # training
                 update_info = self.train_epochs(n_epochs=1)
                 self.log_infos(update_info, self.current_step)

@@ -98,12 +98,95 @@ class RunnerDRL(RunnerBase):
         if self.agent.distributed_training:
             self.rank = int(os.environ['RANK'])
 
+    def _ensure_checkpoint_support(self):
+        if not (hasattr(self.agent, "save_checkpoint") and hasattr(self.agent, "load_checkpoint")):
+            raise NotImplementedError(
+                f"Checkpoint/resume is currently only supported for single-agent PyTorch agents "
+                f"(got {type(self.agent).__name__})."
+            )
+
+    @staticmethod
+    def _prepare_single_csv(csv_path: str, header: list, resume_step: Optional[int] = None) -> None:
+        if resume_step is not None and os.path.isfile(csv_path):
+            kept_rows = []
+            with open(csv_path, "r", newline="", encoding="utf-8") as f:
+                reader = csv.reader(f)
+                existing_header = next(reader, None)
+                for row in reader:
+                    if not row:
+                        continue
+                    try:
+                        row_step = int(float(row[0]))
+                    except (ValueError, IndexError):
+                        continue
+                    if row_step <= resume_step:
+                        kept_rows.append(row)
+            out_header = existing_header if existing_header else header
+            with open(csv_path, "w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(out_header)
+                writer.writerows(kept_rows)
+            return
+
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(header)
+
+    def _prepare_benchmark_csvs(self,
+                                test_scores_csv: str,
+                                learning_curve_csv: str,
+                                test_episodes: int,
+                                resume_step: Optional[int] = None) -> None:
+        scores_header = ["step"] + [f"return_episode_{i}" for i in range(test_episodes)]
+        curve_header = ["step", "avg_return"]
+        self._prepare_single_csv(test_scores_csv, scores_header, resume_step=resume_step)
+        self._prepare_single_csv(learning_curve_csv, curve_header, resume_step=resume_step)
+
     def _run_train(self, **kwargs):
         running_steps = kwargs.get('running_steps', self.config.running_steps)
-        n_train_steps = max(1, running_steps // self.n_envs)
-        self.agent.train(n_train_steps)
+        resume_from = kwargs.get('resume_from', getattr(self.config, 'resume_from', None))
+        checkpoint_interval = kwargs.get('checkpoint_interval', getattr(self.config, 'checkpoint_interval', None))
+        checkpoint_dir = kwargs.get('checkpoint_dir', getattr(self.config, 'checkpoint_dir', None))
+        save_buffer = kwargs.get('save_buffer', getattr(self.config, 'save_buffer', False))
+        load_buffer = kwargs.get('load_buffer', getattr(self.config, 'load_buffer', None))
+        save_checkpoint = kwargs.get('save_checkpoint', getattr(self.config, 'save_checkpoint', False))
+
+        if save_checkpoint or (checkpoint_interval is not None and int(checkpoint_interval) > 0):
+            self._ensure_checkpoint_support()
+
+        if resume_from:
+            self._ensure_checkpoint_support()
+            self.agent.load_checkpoint(resume_from, load_buffer=load_buffer)
+            remaining_env_steps = max(0, int(running_steps) - int(self.agent.current_step))
+        else:
+            remaining_env_steps = int(running_steps)
+
+        n_train_steps = max(1, remaining_env_steps // self.n_envs) if remaining_env_steps > 0 else 0
+        if checkpoint_interval is not None and int(checkpoint_interval) > 0 and n_train_steps > 0:
+            chunk_steps = max(1, int(checkpoint_interval) // self.n_envs)
+            steps_left = n_train_steps
+            while steps_left > 0:
+                cur_chunk = min(chunk_steps, steps_left)
+                self.agent.train(cur_chunk)
+                steps_left -= cur_chunk
+                self.agent.save_checkpoint(
+                    checkpoint_path=checkpoint_dir,
+                    checkpoint_name="latest_checkpoint.pt",
+                    save_buffer=save_buffer,
+                    extra_state={"mode": "train", "running_steps": int(running_steps)},
+                )
+        elif n_train_steps > 0:
+            self.agent.train(n_train_steps)
+
         self.rprint("Finish training.")
         self.agent.save_model(model_name="final_train_model")
+        if save_checkpoint or (checkpoint_interval is not None and int(checkpoint_interval) > 0):
+            self.agent.save_checkpoint(
+                checkpoint_path=checkpoint_dir,
+                checkpoint_name="latest_checkpoint.pt",
+                save_buffer=save_buffer,
+                extra_state={"mode": "train", "running_steps": int(running_steps)},
+            )
 
     def _run_test(self, **kwargs):
         config_test = deepcopy(self.config)
@@ -126,29 +209,67 @@ class RunnerDRL(RunnerBase):
 
     def _run_benchmark(self, **kwargs):
         running_steps = kwargs.get('running_steps', self.config.running_steps)
-        eval_interval = kwargs.get('eval_interval', self.config.eval_interval)
+        raw_eval_interval = kwargs.get('eval_interval', self.config.eval_interval)
+        eval_interval = raw_eval_interval
         test_episodes = kwargs.get('test_episodes', self.config.test_episode)
         benchmark_result_path = kwargs.get('benchmark_result_path', self.config.result_dir)
+        resume_from = kwargs.get('resume_from', getattr(self.config, 'resume_from', None))
+        checkpoint_interval = kwargs.get('checkpoint_interval', getattr(self.config, 'checkpoint_interval', None))
+        checkpoint_dir = kwargs.get('checkpoint_dir', getattr(self.config, 'checkpoint_dir', None))
+        save_buffer = kwargs.get('save_buffer', getattr(self.config, 'save_buffer', False))
+        load_buffer = kwargs.get('load_buffer', getattr(self.config, 'load_buffer', None))
+        save_checkpoint = kwargs.get('save_checkpoint', getattr(self.config, 'save_checkpoint', False))
+
+        if save_checkpoint or resume_from or (checkpoint_interval is not None and int(checkpoint_interval) > 0):
+            self._ensure_checkpoint_support()
+
         best_model_path = os.path.join(os.getcwd(), benchmark_result_path, "best_model")
         # Prepare directory for storing benchmark results.
         benchmark_result_path = os.path.join(os.getcwd(), benchmark_result_path)
         create_directory(benchmark_result_path)
+        ckpt_dir = checkpoint_dir if checkpoint_dir is not None else os.path.join(benchmark_result_path, "checkpoints")
         # Create test_scores.csv file to store testing scores.
         test_scores_csv = os.path.join(benchmark_result_path, "test_scores.csv")
         learning_curve_csv = os.path.join(benchmark_result_path, "learning_curve.csv")
-        if self.rank == 0:
-            with open(test_scores_csv, "w", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                header = ["step"] + [f"return_episode_{i}" for i in range(test_episodes)]
-                writer.writerow(header)
-            with open(learning_curve_csv, "w", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                writer.writerow(["step", "avg_return"])
+
+        train_steps = max(1, running_steps // self.n_envs)
+        eval_interval = max(1, eval_interval // self.n_envs)
+        num_epoch = train_steps // eval_interval
+
+        start_time = time.time()
+        start_time_iso = datetime.now().astimezone().isoformat()
+        if resume_from:
+            runner_state = self.agent.load_checkpoint(resume_from, load_buffer=load_buffer)
+            start_epoch = (
+                int(runner_state["next_epoch"])
+                if "next_epoch" in runner_state
+                else int(self.agent.current_step // max(1, eval_interval * self.n_envs))
+            )
+            best_scores_info = runner_state.get("best_scores_info") or {
+                "mean": -np.inf,
+                "std": 0.0,
+                "step": int(self.agent.current_step),
+            }
+            best_model_time_iso = runner_state.get("best_model_time_iso", start_time_iso)
+            elapsed_offset = float(runner_state.get("elapsed_seconds", 0.0))
+            if self.rank == 0:
+                self._prepare_benchmark_csvs(
+                    test_scores_csv,
+                    learning_curve_csv,
+                    test_episodes,
+                    resume_step=int(self.agent.current_step),
+                )
+        else:
+            start_epoch = 0
+            best_model_time_iso = start_time_iso
+            elapsed_offset = 0.0
+            if self.rank == 0:
+                self._prepare_benchmark_csvs(test_scores_csv, learning_curve_csv, test_episodes, resume_step=None)
 
         meta_data = self.agent.meta_data
         meta_data['benchmark'] = {
             "running_steps": running_steps,
-            "eval_interval": eval_interval,
+            "eval_interval": raw_eval_interval,
             "test_episodes": test_episodes,
         }
         meta_data["system_info"] = self.collect_device_info(rank=int(getattr(self, "rank", 0)), agent=self.agent)
@@ -161,28 +282,24 @@ class RunnerDRL(RunnerBase):
         config_test.parallels = test_episodes
         test_envs = make_envs(config_test)
 
-        train_steps = max(1, running_steps // self.n_envs)
-        eval_interval = max(1, eval_interval // self.n_envs)
-        num_epoch = train_steps // eval_interval
-
         # Start benchmarking...
-        start_time = time.time()
-        start_time_iso = datetime.now().astimezone().isoformat()
-        best_model_time_iso = start_time_iso
-        if self.rank == 0:
-            test_scores = self.agent.test(test_episodes=test_episodes, test_envs=test_envs, close_envs=False)
-            with open(test_scores_csv, "a", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                writer.writerow([int(self.agent.current_step)] + test_scores)
-            with open(learning_curve_csv, "a", newline="", encoding="utf-8") as f:
-                writer = csv.writer(f)
-                writer.writerow([int(self.agent.current_step), np.mean(test_scores)])
-        else:
-            test_scores = 0.0
-        best_scores_info = {"mean": np.mean(test_scores),
-                            "std": np.std(test_scores),
-                            "step": self.agent.current_step}
-        for i_epoch in range(num_epoch):
+        if not resume_from:
+            if self.rank == 0:
+                test_scores = self.agent.test(test_episodes=test_episodes, test_envs=test_envs, close_envs=False)
+                with open(test_scores_csv, "a", newline="", encoding="utf-8") as f:
+                    writer = csv.writer(f)
+                    writer.writerow([int(self.agent.current_step)] + test_scores)
+                with open(learning_curve_csv, "a", newline="", encoding="utf-8") as f:
+                    writer = csv.writer(f)
+                    writer.writerow([int(self.agent.current_step), np.mean(test_scores)])
+            else:
+                test_scores = 0.0
+            best_scores_info = {"mean": float(np.mean(test_scores)),
+                                "std": float(np.std(test_scores)),
+                                "step": int(self.agent.current_step)}
+
+        last_ckpt_step = int(self.agent.current_step)
+        for i_epoch in range(start_epoch, num_epoch):
             self.rprint("Epoch: %d/%d:" % (i_epoch, num_epoch))
             self.agent.train(train_steps=eval_interval)
             if self.rank == 0:
@@ -197,12 +314,34 @@ class RunnerDRL(RunnerBase):
                     writer.writerow([int(self.agent.current_step), np.mean(test_scores)])
 
                 if np.mean(test_scores) > best_scores_info["mean"]:
-                    best_scores_info = {"mean": np.mean(test_scores),
-                                        "std": np.std(test_scores),
-                                        "step": self.agent.current_step}
+                    best_scores_info = {"mean": float(np.mean(test_scores)),
+                                        "std": float(np.std(test_scores)),
+                                        "step": int(self.agent.current_step)}
                     # save best model
                     self.agent.save_model(model_name="best_model", model_path=best_model_path)
                     best_model_time_iso = datetime.now().astimezone().isoformat()
+
+            should_save_ckpt = False
+            if checkpoint_interval is not None and int(checkpoint_interval) > 0:
+                if (int(self.agent.current_step) - last_ckpt_step) >= int(checkpoint_interval) or (i_epoch + 1 == num_epoch):
+                    should_save_ckpt = True
+            elif save_checkpoint or resume_from:
+                should_save_ckpt = True
+
+            if should_save_ckpt:
+                self.agent.save_checkpoint(
+                    checkpoint_path=ckpt_dir,
+                    checkpoint_name="latest_checkpoint.pt",
+                    save_buffer=save_buffer,
+                    extra_state={
+                        "mode": "benchmark",
+                        "next_epoch": i_epoch + 1,
+                        "best_scores_info": best_scores_info,
+                        "best_model_time_iso": best_model_time_iso,
+                        "elapsed_seconds": round(elapsed_offset + (time.time() - start_time), 3),
+                    },
+                )
+                last_ckpt_step = int(self.agent.current_step)
 
         # End benchmarking.
         # Save best model information.
@@ -212,7 +351,7 @@ class RunnerDRL(RunnerBase):
             "start_time": start_time_iso,
             "best_model_time": best_model_time_iso,
             "end_time": end_time_iso,
-            "elapsed_seconds": round(end_time - start_time, 3)
+            "elapsed_seconds": round(elapsed_offset + (end_time - start_time), 3)
         }
         meta_data["timestamps"] = timestamps
         if self.rank == 0:

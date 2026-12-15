@@ -53,6 +53,16 @@ class RainbowDQN_Agent(OffPolicyAgent):
         self.memory = self._build_memory()
         self.learner = self._build_learner(self.config, self.model, self.callback)
 
+    def _get_agent_state(self) -> dict:
+        state = super()._get_agent_state()
+        state["PER_beta"] = float(self.PER_beta)
+        return state
+
+    def _load_agent_state(self, state: dict) -> None:
+        super()._load_agent_state(state)
+        if "PER_beta" in state and state["PER_beta"] is not None:
+            self.PER_beta = float(state["PER_beta"])
+
     def _build_model(self) -> Module:
         representation = self._build_representation(self.config.representation, self.observation_space, self.config)
         model = RainbowDeepQNetwork(
@@ -152,11 +162,7 @@ class RainbowDQN_Agent(OffPolicyAgent):
                 self._process_observation(next_obs),
                 truncations=truncations,
             )
-            if (
-                self.current_step > self.start_training
-                and self.memory.size >= self.batch_size
-                and self.current_step % self.training_frequency == 0
-            ):
+            if self._can_update_policy():
                 update_info = self.train_epochs(n_epochs=self.n_epochs)
                 self.log_infos(update_info, self.current_step)
                 train_info.update(update_info)
