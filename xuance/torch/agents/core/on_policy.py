@@ -179,6 +179,35 @@ class OnPolicyAgent(Agent):
         """
         return {}
 
+    @staticmethod
+    def _clone_obs(obs):
+        if isinstance(obs, torch.Tensor):
+            return obs.clone()
+        if isinstance(obs, dict):
+            return {k: OnPolicyAgent._clone_obs(v) for k, v in obs.items()}
+        return deepcopy(obs)
+
+    @staticmethod
+    def _get_done_indices(terminals, truncations):
+        if isinstance(terminals, torch.Tensor) and isinstance(truncations, torch.Tensor):
+            return torch.nonzero(terminals.bool() | truncations.bool(), as_tuple=False).flatten().cpu().tolist()
+        return np.flatnonzero(np.asarray(terminals, dtype=bool) | np.asarray(truncations, dtype=bool)).tolist()
+
+    def _finish_buffer_paths(self, next_obs, terminals, rewards=None):
+        vals = self.get_terminated_values(next_obs, rewards)
+        if hasattr(self.memory, "finish_all_paths"):
+            self.memory.finish_all_paths(vals, terminals)
+        else:
+            for i in range(self.n_envs):
+                self.memory.finish_path(0.0 if terminals[i] else vals[i], i)
+
+    def _assign_obs_item(self, obs, idx, reset_obs):
+        if isinstance(obs, dict):
+            for k in obs:
+                obs[k][idx] = reset_obs[k]
+        else:
+            obs[idx] = reset_obs
+
     def train_epochs(self, n_epochs: int = 1) -> dict:
         """Update the policy for multiple epochs using samples from the rollout buffer.
 
@@ -246,12 +275,7 @@ class OnPolicyAgent(Agent):
 
             self.memory.store(obs, acts, self._process_reward(rewards), vals, terminals, aux_info)
             if self.memory.full:
-                vals = self.get_terminated_values(next_obs, rewards)
-                for i in range(self.n_envs):
-                    if terminals[i]:
-                        self.memory.finish_path(0.0, i)
-                    else:
-                        self.memory.finish_path(vals[i], i)
+                self._finish_buffer_paths(next_obs, terminals, rewards)
                 update_info = self.train_epochs(self.n_epochs)
                 self.log_infos(update_info, self.current_step)
                 train_info.update(update_info)
@@ -261,22 +285,30 @@ class OnPolicyAgent(Agent):
                 self.memory.clear()
 
             self.returns = self.gamma * self.returns + rewards
-            obs = deepcopy(next_obs)
-            for i in range(self.n_envs):
-                if terminals[i] or truncations[i]:
-                    self.ret_rms.update(self.returns[i:i + 1])
-                    self.returns[i] = 0.0
+            obs = self._clone_obs(next_obs)
+            done_indices = self._get_done_indices(terminals, truncations)
+            if done_indices:
+                self.ret_rms.update(self.returns[done_indices])
+                self.returns[done_indices] = 0.0
+                trunc_vals = None
+                completed_steps = []
+                completed_scores = []
+                for i in done_indices:
                     if self.atari and (not truncations[i]):
-                        pass
-                    else:
-                        if terminals[i]:
-                            self.memory.finish_path(0, i)
-                        else:
-                            vals = self.get_terminated_values(next_obs, rewards)
-                            self.memory.finish_path(vals[i], i)
-                        obs[i] = infos[i]["reset_obs"]
+                        continue
+                    if terminals[i]:
+                        self.memory.finish_path(0.0, i)
+                    elif getattr(self.memory, "ptr", 1) != 0:
+                        if trunc_vals is None:
+                            trunc_vals = self.get_terminated_values(next_obs, rewards)
+                        self.memory.finish_path(trunc_vals[i], i)
+                    self._assign_obs_item(obs, i, infos[i]["reset_obs"])
+                    if not isinstance(self.train_envs.buf_obs, dict):
                         self.train_envs.buf_obs[i] = obs[i]
-                        self.current_episode[i] += 1
+                    self.current_episode[i] += 1
+                    completed_steps.append(infos[i]["episode_step"])
+                    completed_scores.append(infos[i]["episode_score"])
+                    if self.n_envs <= 32:
                         if self.use_wandb:
                             episode_info = {
                                 f"Episode-Steps/rank_{self.rank}/env-{i}": infos[i]["episode_step"],
@@ -289,11 +321,18 @@ class OnPolicyAgent(Agent):
                             }
                         self.log_infos(episode_info, self.current_step)
                         train_info.update(episode_info)
-                        self.callback.on_train_episode_info(envs=self.train_envs, model=self.model, env_id=i,
-                                                            infos=infos, rank=self.rank, use_wandb=self.use_wandb,
-                                                            current_step=self.current_step,
-                                                            current_episode=self.current_episode,
-                                                            train_steps=train_steps)
+                    self.callback.on_train_episode_info(envs=self.train_envs, model=self.model, env_id=i,
+                                                        infos=infos, rank=self.rank, use_wandb=self.use_wandb,
+                                                        current_step=self.current_step,
+                                                        current_episode=self.current_episode,
+                                                        train_steps=train_steps)
+                if self.n_envs > 32 and completed_steps:
+                    episode_info = {
+                        f"Episode-Steps/rank_{self.rank}/mean": float(np.mean(completed_steps)),
+                        f"Train-Episode-Rewards/rank_{self.rank}/mean": float(np.mean(completed_scores)),
+                    }
+                    self.log_infos(episode_info, self.current_step)
+                    train_info.update(episode_info)
 
             self.current_step += self.n_envs
             self.callback.on_train_step_end(self.current_step, envs=self.train_envs, model=self.model,
@@ -361,18 +400,17 @@ class OnPolicyAgent(Agent):
                                        current_train_step=self.current_step,
                                        current_step=current_step, current_episode=current_episode)
 
-            obs = deepcopy(next_obs)
-            for i in range(num_envs):
-                if terminals[i] or truncations[i]:
-                    if self.atari and (not truncations[i]):
-                        pass
-                    else:
-                        obs[i] = infos[i]["reset_obs"]
-                        scores.append(infos[i]["episode_score"])
-                        current_episode += 1
-                        if best_score < infos[i]["episode_score"]:
-                            best_score = infos[i]["episode_score"]
-                            episode_videos = videos[i].copy()
+            obs = self._clone_obs(next_obs)
+            for i in self._get_done_indices(terminals, truncations):
+                if self.atari and (not truncations[i]):
+                    pass
+                else:
+                    self._assign_obs_item(obs, i, infos[i]["reset_obs"])
+                    scores.append(infos[i]["episode_score"])
+                    current_episode += 1
+                    if best_score < infos[i]["episode_score"]:
+                        best_score = infos[i]["episode_score"]
+                        episode_videos = videos[i].copy()
             current_step += num_envs
 
         if self.config.render_mode == "rgb_array" and self.render:

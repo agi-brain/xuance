@@ -12,16 +12,20 @@ class TensorEnvWrapper:
             device: Union[torch.device, str] = torch.device("cpu")
     ):
         self.envs = vec_envs
-        self.device = device
+        self.device = torch.device(device)
         self.num_envs = vec_envs.num_envs
         self.observation_space = vec_envs.observation_space
         self.action_space = vec_envs.action_space
+        self.is_tensor_env = bool(getattr(vec_envs, "is_tensor_env", False))
 
     def _to_tensor(self, data, dtype=torch.float32):
         if isinstance(data, dict):
-            return {k: self._to_tensor(v) for k, v in data.items()}
-        else:
-            return torch.as_tensor(data, dtype=dtype, device=self.device)
+            return {k: self._to_tensor(v, dtype=dtype) for k, v in data.items()}
+        if isinstance(data, torch.Tensor):
+            if data.device == self.device and (dtype is None or data.dtype == dtype):
+                return data
+            return data.to(device=self.device, dtype=dtype) if dtype is not None else data.to(device=self.device)
+        return torch.as_tensor(data, dtype=dtype, device=self.device)
 
     @property
     def max_episode_steps(self):
@@ -36,6 +40,23 @@ class TensorEnvWrapper:
         return self._to_tensor(obs), infos
 
     def step(self, actions: Union[Tensor, np.ndarray]) -> (Tensor, Tensor, Tensor, Tensor, dict):
+        if self.is_tensor_env:
+            step_actions = actions if isinstance(actions, torch.Tensor) else torch.as_tensor(
+                actions, dtype=torch.float32, device=self.device
+            )
+            next_obs, rewards, terminals, truncations, infos = self.envs.step(step_actions)
+            next_obs_t = self._to_tensor(next_obs)
+            rewards_t = self._to_tensor(rewards)
+            terminals_t = self._to_tensor(terminals, dtype=None)
+            truncations_t = self._to_tensor(truncations, dtype=None)
+            done_indices = torch.nonzero(
+                terminals_t.bool() | truncations_t.bool(), as_tuple=False
+            ).flatten().tolist()
+            for e in done_indices:
+                if "reset_obs" in infos[e]:
+                    infos[e]["reset_obs"] = self._to_tensor(infos[e]["reset_obs"])
+            return next_obs_t, rewards_t, terminals_t, truncations_t, infos
+
         if isinstance(actions, torch.Tensor):
             actions_np = actions.detach().cpu().numpy()
         else:
@@ -52,6 +73,9 @@ class TensorEnvWrapper:
 
     def render(self, *args, **kwargs):
         return self.envs.render(*args, **kwargs)
+
+    def close(self):
+        return self.envs.close()
 
 
 class TensorMultiAgentEnvWrapper:

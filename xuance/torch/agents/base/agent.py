@@ -151,7 +151,7 @@ class Agent(ABC):
         self.device = self.config.device = set_device(self.config.device)
 
         # Environment attributes.
-        if self.is_tensor_memory:
+        if self.is_tensor_memory and envs is not None:
             self.train_envs = TensorEnvWrapper(envs, self.device)
         else:
             self.train_envs = envs

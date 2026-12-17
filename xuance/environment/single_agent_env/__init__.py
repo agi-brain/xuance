@@ -50,6 +50,12 @@ try:
 except Exception as error:
     REGISTRY_ENV["SUMO"] = str(error)
 
+try:
+    from xuance.environment.single_agent_env.genesis_humanoid import GenesisHumanoidEnv
+    REGISTRY_ENV['GenesisHumanoid'] = GenesisHumanoidEnv
+except Exception as error:
+    REGISTRY_ENV["GenesisHumanoid"] = str(error)
+
 __all__ = [
     "REGISTRY_ENV",
 ]
