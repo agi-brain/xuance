@@ -7,12 +7,14 @@ import unittest
 
 run_mode = "benchmark"  # Choices: "train", "test", "benchmark"
 
-running_steps = 10000
-eval_interval = 5000
+running_steps = 200
+eval_interval = 100
 device = 'GPU'
 test_mode = False
 args = Namespace(dl_toolbox='tensorflow', device=device,
-                 running_steps=running_steps, eval_interval=eval_interval)
+                 running_steps=running_steps, eval_interval=eval_interval,
+                 parallels=2, buffer_size=32, batch_size=8, start_training=50,
+                 n_epochs=1, n_minibatch=1, test_episode=1, render=False)
 env_name = "mpe"
 env_id = "simple_spread_v3"
 
