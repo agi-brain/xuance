@@ -4,7 +4,7 @@ from xuance.environment.utils import RawEnvironment, RawMultiAgentEnv
 from xuance.environment.utils import space2shape, combined_shape
 from xuance.environment.vector_envs import DummyVecEnv, DummyVecEnv_Atari, DummyVecMultiAgentEnv
 from xuance.environment.vector_envs import SubprocVecEnv, SubprocVecEnv_Atari, SubprocVecMultiAgentEnv
-from xuance.environment.vector_envs import NativeVecMultiAgentEnv, VecEnv
+from xuance.environment.vector_envs import NativeVecEnv, NativeVecMultiAgentEnv, VecEnv
 from xuance.environment.single_agent_env import REGISTRY_ENV
 from xuance.environment.multi_agent_env import REGISTRY_MULTI_AGENT_ENV
 from xuance.environment.vector_envs import REGISTRY_VEC_ENV
@@ -76,7 +76,18 @@ def make_envs(config: Namespace):
         rank = 1
         config.env_seed += rank * config.parallels
 
-    if config.vectorize == "NativeVecMultiAgentEnv":
+    if config.vectorize == "NativeVecEnv":
+        env_cls = REGISTRY_ENV.get(config.env_name)
+        if env_cls is None:
+            raise AttributeError(f"The environment named {config.env_name} cannot be created.")
+        if isinstance(env_cls, str):
+            raise ImportError(f"Failed to import environment '{config.env_name}': {env_cls}")
+        if hasattr(env_cls, "make_vec_env"):
+            return env_cls.make_vec_env(config)
+        if isinstance(env_cls, type) and issubclass(env_cls, VecEnv):
+            return env_cls(config)
+        raise TypeError(f"Environment '{config.env_name}' does not support NativeVecEnv.")
+    elif config.vectorize == "NativeVecMultiAgentEnv":
         env_cls = REGISTRY_MULTI_AGENT_ENV.get(config.env_name)
         if env_cls is None:
             raise AttributeError(f"The environment named {config.env_name} cannot be created.")

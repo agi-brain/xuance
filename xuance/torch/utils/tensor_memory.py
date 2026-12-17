@@ -246,7 +246,7 @@ class TensorOnPolicyBuffer(TensorBuffer):
         self.size = min(self.size + 1, self.n_size)
 
     def finish_path(self, val, i):
-        val = torch.as_tensor([val], device=self.device)
+        val = torch.as_tensor(val, dtype=self.values.dtype, device=self.device).reshape(1)
         if self.full:
             path_slice = range(self.start_ids[i], self.n_size)
         else:
@@ -263,13 +263,65 @@ class TensorOnPolicyBuffer(TensorBuffer):
                 advantages[t] = last_gae_lam = delta + (1 - dones[t]) * self.gamma * self.gae_lam * last_gae_lam
             returns = advantages + vs[:-1]
         else:
-            rewards = torch.cat(self.rewards[i, path_slice], val, axis=0)
+            rewards = torch.cat([self.rewards[i, path_slice], val], axis=0)
             returns = discount_cumsum(rewards, self.gamma)[:-1]
             advantages = rewards[:-1] + self.gamma * vs[1:] - vs[:-1]
 
         self.returns[i, path_slice] = returns
         self.advantages[i, path_slice] = advantages
         self.start_ids[i] = self.ptr
+
+    def finish_all_paths(self, vals, terminals):
+        """Vectorized GAE/return finalization across all environments when buffer is full."""
+        bootstrap_vals = torch.as_tensor(vals, dtype=self.values.dtype, device=self.device).reshape(self.n_envs)
+        term_mask = torch.as_tensor(terminals, dtype=self.terminals.dtype, device=self.device).reshape(self.n_envs)
+        bootstrap_vals = torch.where(term_mask.bool(), torch.zeros_like(bootstrap_vals), bootstrap_vals)
+
+        if self.full and self.use_gae:
+            zero_start_envs = [i for i in range(self.n_envs) if self.start_ids[i] == 0]
+            partial_envs = [i for i in range(self.n_envs) if self.start_ids[i] != 0]
+
+            if len(zero_start_envs) == self.n_envs:
+                values = self.values
+                rewards = self.rewards
+                dones = self.terminals
+                vs = torch.cat([values, bootstrap_vals.unsqueeze(1)], dim=1)
+                advantages = torch.zeros_like(rewards)
+                last_gae_lam = torch.zeros(self.n_envs, dtype=self.advantages.dtype, device=self.device)
+                for t in reversed(range(self.n_size)):
+                    next_nonterminal = 1.0 - dones[:, t]
+                    delta = rewards[:, t] + self.gamma * next_nonterminal * vs[:, t + 1] - vs[:, t]
+                    last_gae_lam = delta + self.gamma * self.gae_lam * next_nonterminal * last_gae_lam
+                    advantages[:, t] = last_gae_lam
+                self.advantages.copy_(advantages)
+                self.returns.copy_(advantages + values)
+                self.start_ids = [self.ptr for _ in range(self.n_envs)]
+                return
+
+            if zero_start_envs:
+                idx = torch.as_tensor(zero_start_envs, dtype=torch.long, device=self.device)
+                values = self.values[idx]
+                rewards = self.rewards[idx]
+                dones = self.terminals[idx]
+                vs = torch.cat([values, bootstrap_vals[idx].unsqueeze(1)], dim=1)
+                advantages = torch.zeros_like(rewards)
+                last_gae_lam = torch.zeros(len(zero_start_envs), dtype=self.advantages.dtype, device=self.device)
+                for t in reversed(range(self.n_size)):
+                    next_nonterminal = 1.0 - dones[:, t]
+                    delta = rewards[:, t] + self.gamma * next_nonterminal * vs[:, t + 1] - vs[:, t]
+                    last_gae_lam = delta + self.gamma * self.gae_lam * next_nonterminal * last_gae_lam
+                    advantages[:, t] = last_gae_lam
+                self.advantages[idx] = advantages
+                self.returns[idx] = advantages + values
+                for i in zero_start_envs:
+                    self.start_ids[i] = self.ptr
+
+            for i in partial_envs:
+                self.finish_path(bootstrap_vals[i], i)
+            return
+
+        for i in range(self.n_envs):
+            self.finish_path(bootstrap_vals[i], i)
 
     def sample(self, indexes):
         assert self.full, "Not enough transitions for on-policy buffer to random sample"

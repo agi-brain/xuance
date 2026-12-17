@@ -1,0 +1,52 @@
+agent: "PPO"
+env_name: "GenesisHumanoid"
+env_id:
+env_seed: 1
+device: "cuda:0"
+vectorize: "NativeVecEnv"
+use_tensor_memory: True
+learner: "PPO_Learner"
+policy: "Gaussian_AC"
+representation: "Basic_Identical"
+runner: "DRL"
+
+representation_hidden_size:
+actor_hidden_size: [256, 128, 64]
+critic_hidden_size: [256, 128, 64]
+activation: "elu"
+activation_action: "tanh"
+
+seed: 42
+parallels: 512
+running_steps: 15000000
+horizon_size: 24
+n_epochs: 5
+n_minibatch: 4
+learning_rate: 0.001
+use_linear_lr_decay: True
+end_factor_lr_decay: 0.2
+
+vf_coef: 0.5
+ent_coef: 0.008
+clip_range: 0.2
+gamma: 0.99
+use_gae: True
+gae_lambda: 0.95
+use_advnorm: True
+
+use_grad_clip: True
+clip_type: 1
+grad_clip_norm: 1.0
+use_actions_mask: False
+use_obsnorm: True
+use_rewnorm: False
+obsnorm_range: 5.0
+rewnorm_range: 5.0
+
+eval_interval: 1000000
+test_episode: 5
+render: False
+render_mode: "rgb_array"
+fps: 50
+log_dir: "logs/ppo_genesis_humanoid/"
+model_dir: "models/ppo_genesis_humanoid/"
