@@ -63,7 +63,7 @@ autodoc_mock_imports = [
     "gymnasium",
     "pygame",
     "tqdm",
-    "pyglet",
+    # "pyglet",
     "pettingzoo",  # for MARL
     "tensorboard",  # logger
     "wandb",

@@ -50,6 +50,12 @@ try:
 except Exception as error:
     REGISTRY_ENV["SUMO"] = str(error)
 
+try:
+    from xuance.environment.single_agent_env.isaaclab import IsaacLabEnv
+    REGISTRY_ENV['IsaacLab'] = IsaacLabEnv
+except Exception as error:
+    REGISTRY_ENV["IsaacLab"] = str(error)
+
 __all__ = [
     "REGISTRY_ENV",
 ]

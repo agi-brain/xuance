@@ -76,8 +76,13 @@ def make_envs(config: Namespace):
         rank = 1
         config.env_seed += rank * config.parallels
 
-    if config.vectorize == "NativeVecMultiAgentEnv":
-        env_cls = REGISTRY_MULTI_AGENT_ENV.get(config.env_name)
+    if config.vectorize == "NativeVecMultiAgentEnv" or config.vectorize == "NativeVecEnv":
+
+        if config.vectorize == "NativeVecEnv":
+            env_cls = REGISTRY_ENV.get(config.env_name)
+        else:
+            env_cls = REGISTRY_MULTI_AGENT_ENV.get(config.env_name)
+
         if env_cls is None:
             raise AttributeError(f"The environment named {config.env_name} cannot be created.")
         if isinstance(env_cls, str):
@@ -86,11 +91,14 @@ def make_envs(config: Namespace):
             return env_cls.make_vec_env(config)
         if isinstance(env_cls, type) and issubclass(env_cls, VecEnv):
             return env_cls(config)
-        raise TypeError(f"Environment '{config.env_name}' does not support NativeVecMultiAgentEnv.")
+        raise TypeError(f"Environment '{config.env_name}' does not support {config.vectorize}.")
+
     elif config.vectorize in REGISTRY_VEC_ENV.keys():
         env_fn = [_thunk for _ in range(config.parallels)]
         return REGISTRY_VEC_ENV[config.vectorize](env_fn, config.env_seed)
+
     elif config.vectorize == "NOREQUIRED":
         return _thunk()
+
     else:
         raise AttributeError(f"The vectorizer {config.vectorize} is not implemented.")
