@@ -15,6 +15,7 @@ class NativeVecEnv(VecEnv):
     def __init__(self, num_envs, observation_space, action_space):
         super().__init__(num_envs, observation_space, action_space)
         self.waiting = False
+        self.closed = False
         self.actions = None
 
         self.agents = getattr(self, "agents", None)
@@ -41,7 +42,7 @@ class NativeVecEnv(VecEnv):
         self.buf_info = [{} for _ in range(self.num_envs)]
 
     def step_async(self, actions):
-        """Queue batched multi-agent actions for the next vectorized step."""
+        """Sends asynchronous step commands to each subprocess with the specified actions."""
         if self.waiting:
             raise AlreadySteppingError
         listify = True

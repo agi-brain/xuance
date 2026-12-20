@@ -15,7 +15,10 @@ class NotSteppingError(Exception):
 
 
 class VecEnv(ABC):
+    data_backend = "numpy"
+
     def __init__(self, num_envs, observation_space, action_space):
+        self.device = "cpu"
         self.num_envs = num_envs
         self.observation_space = observation_space
         self.action_space = action_space

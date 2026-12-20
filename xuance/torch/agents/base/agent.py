@@ -21,7 +21,7 @@ from xuance.torch.learners.base.drl_learner import _torch_map_location, _restore
 from xuance.torch.utils import (NormalizeFunctions, InitializeFunctions, ActivationFunctions,
                                 init_distributed_mode, set_seed,
                                 set_device,
-                                TensorEnvWrapper, TensorRunningMeanStd)
+                                TensorRunningMeanStd)
 
 
 def _to_numpy_stat(val):
@@ -151,10 +151,7 @@ class Agent(ABC):
         self.device = self.config.device = set_device(self.config.device)
 
         # Environment attributes.
-        if self.is_tensor_memory:
-            self.train_envs = TensorEnvWrapper(envs, self.device)
-        else:
-            self.train_envs = envs
+        self.train_envs = envs
         self.render = config.render
         self.fps = config.fps
         if self.train_envs is None:

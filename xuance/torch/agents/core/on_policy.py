@@ -10,7 +10,7 @@ from xuance.torch import Module
 from xuance.torch.rl_models.modules import split_distributions
 from xuance.torch.agents.base import Agent
 from xuance.torch.rl_models.modules import ActionOutput
-from xuance.torch.utils import TensorOnPolicyBuffer, TensorOnPolicyBufferAtari, TensorEnvWrapper
+from xuance.torch.utils import TensorOnPolicyBuffer, TensorOnPolicyBufferAtari
 
 
 class OnPolicyAgent(Agent):
@@ -154,13 +154,14 @@ class OnPolicyAgent(Agent):
         values = model_output.values
         actions = policy_dists.deterministic_sample() if deterministic else policy_dists.stochastic_sample()
         dists = split_distributions(policy_dists) if return_dists else None
-        if self.is_tensor_memory:
-            log_pi = policy_dists.log_prob(actions) if return_logpi else None
-            values = 0 if values is None else values
-        else:
-            log_pi = policy_dists.log_prob(actions).cpu().numpy() if return_logpi else None
-            actions = actions.cpu().numpy()
-            values = 0 if values is None else values.cpu().numpy()
+
+        log_pi = policy_dists.log_prob(actions) if return_logpi else None
+        values = torch.zeros([], dtype=torch.float32) if values is None else values
+
+        if not self.is_tensor_memory:
+            log_pi = log_pi.cpu().numpy() if return_logpi else None
+            values = values.cpu().numpy()
+
         return ActionOutput(
                 env_actions=actions,
                 values=values,
@@ -234,17 +235,20 @@ class OnPolicyAgent(Agent):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, return_dists=False, return_logpi=False)
-            acts = policy_out.env_actions
+            env_actions = policy_out.env_actions
             vals = policy_out.values
-            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(acts)
+            if self.train_envs.data_backend == "numpy":
+                env_actions = policy_out.env_actions.cpu().numpy()
+            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(env_actions)
             aux_info = self.get_aux_info()
 
             self.callback.on_train_step(self.current_step, envs=self.train_envs, model=self.model,
-                                        obs=obs, policy_out=policy_out, acts=acts, vals=vals, next_obs=next_obs,
+                                        obs=obs, policy_out=policy_out, vals=vals, next_obs=next_obs,
                                         rewards=rewards, terminals=terminals, truncations=truncations,
                                         infos=infos, aux_info=aux_info, train_steps=train_steps)
 
-            self.memory.store(obs, acts, self._process_reward(rewards), vals, terminals, aux_info)
+            buffer_actions = policy_out.env_actions if self.is_tensor_memory else env_actions
+            self.memory.store(obs, buffer_actions, self._process_reward(rewards), vals, terminals, aux_info)
             if self.memory.full:
                 vals = self.get_terminated_values(next_obs, rewards)
                 for i in range(self.n_envs):
@@ -333,8 +337,7 @@ class OnPolicyAgent(Agent):
         """
         if test_envs is None:
             raise ValueError("`test_envs` must be provided for evaluation.")
-        if self.is_tensor_memory:
-            test_envs = TensorEnvWrapper(test_envs, device=self.device)
+
         num_envs = test_envs.num_envs
         videos, episode_videos, images = [[] for _ in range(num_envs)], [], None
         current_episode, current_step, scores, best_score = 0, 0, [], -np.inf

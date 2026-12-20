@@ -1,4 +1,6 @@
 import gymnasium
+import numpy as np
+import torch.distributed.optim.zero_redundancy_optimizer
 from tqdm import tqdm
 from copy import deepcopy
 from argparse import Namespace
@@ -115,17 +117,20 @@ class PPO_Agent(OnPolicyAgent):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, return_dists=False, return_logpi=True)
-            acts = policy_out.env_actions
+            env_actions = policy_out.env_actions
             value = policy_out.values
-            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(acts)
+            if self.train_envs.data_backend == "numpy":
+                env_actions = policy_out.env_actions.cpu().numpy()
+            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(env_actions)
             aux_info = self.get_aux_info(policy_out)
 
             self.callback.on_train_step(self.current_step, envs=self.train_envs, policy=self.model,
-                                        obs=obs, policy_out=policy_out, acts=acts, vals=value, next_obs=next_obs,
+                                        obs=obs, policy_out=policy_out, vals=value, next_obs=next_obs,
                                         rewards=rewards, terminals=terminals, truncations=truncations,
                                         infos=infos, aux_info=aux_info, train_steps=train_steps)
 
-            self.memory.store(obs, acts, self._process_reward(rewards), value, terminals, aux_info)
+            buffer_actions = policy_out.env_actions if self.is_tensor_memory else env_actions
+            self.memory.store(obs, buffer_actions, self._process_reward(rewards), value, terminals, aux_info)
             if self.memory.full:
                 vals = self.get_terminated_values(next_obs)
                 for i in range(self.n_envs):
@@ -143,38 +148,43 @@ class PPO_Agent(OnPolicyAgent):
 
             self.returns = self.gamma * self.returns + rewards
             obs = deepcopy(next_obs)
-            for i in range(self.n_envs):
-                if terminals[i] or truncations[i]:
-                    self.ret_rms.update(self.returns[i:i + 1])
-                    self.returns[i] = 0.0
-                    if self.atari and (not truncations[i]):
-                        pass
+
+            dones = terminals | truncations
+            if dones.any():
+                if self.train_envs.data_backend == "numpy":
+                    finished_index = np.argwhere(dones).flatten()
+                else:
+                    finished_index = dones.argwhere().flatten()
+
+                self.ret_rms.update(self.returns[finished_index])
+                self.returns[finished_index] = 0.0
+
+                vals = self.get_terminated_values(next_obs)
+                if self.train_envs.data_backend == "numpy":
+                    vals_zeroslike = np.zeros_like(vals)
+                    finish_values = np.where(terminals, vals_zeroslike, vals)
+                else:
+                    vals_zeroslike = torch.zeros_like(vals)
+                    finish_values = torch.where(terminals, vals_zeroslike, vals)
+                self.memory.finish_path(finish_values[finished_index], finished_index)
+                obs[finished_index] = infos["reset_obs"]
+
+                self.current_episode[finished_index] += 1
+                for i in finished_index:
+                    if self.use_wandb:
+                        episode_info = {
+                            f"Episode-Steps/rank_{self.rank}/env-{i}": infos[i]["episode_step"],
+                            f"Train-Episode-Rewards/rank_{self.rank}/env-{i}": infos[i]["episode_score"]
+                        }
                     else:
-                        if terminals[i]:
-                            self.memory.finish_path(0.0, i)
-                        else:
-                            vals = self.get_terminated_values(next_obs)
-                            self.memory.finish_path(vals[i], i)
-                        obs[i] = infos[i]["reset_obs"]
-                        self.train_envs.buf_obs[i] = obs[i]
-                        self.current_episode[i] += 1
-                        if self.use_wandb:
-                            episode_info = {
-                                f"Episode-Steps/rank_{self.rank}/env-{i}": infos[i]["episode_step"],
-                                f"Train-Episode-Rewards/rank_{self.rank}/env-{i}": infos[i]["episode_score"]
-                            }
-                        else:
-                            episode_info = {
-                                f"Episode-Steps/rank_{self.rank}": {f"env-{i}": infos[i]["episode_step"]},
-                                f"Train-Episode-Rewards/rank_{self.rank}": {f"env-{i}": infos[i]["episode_score"]}
-                            }
-                        self.log_infos(episode_info, self.current_step)
-                        train_info.update(episode_info)
-                        self.callback.on_train_episode_info(envs=self.train_envs, policy=self.model, env_id=i,
-                                                            infos=infos, rank=self.rank, use_wandb=self.use_wandb,
-                                                            current_step=self.current_step,
-                                                            current_episode=self.current_episode,
-                                                            train_steps=train_steps)
+                        episode_info = {
+                            f"Episode-Steps/rank_{self.rank}": {f"env-{i}": infos[i]["episode_step"]},
+                            f"Train-Episode-Rewards/rank_{self.rank}": {f"env-{i}": infos[i]["episode_score"]}
+                        }
+                    self.log_infos(episode_info, self.current_step)
+                    train_info.update(episode_info)
+                    self.callback.on_train_episode_info(envs=self.train_envs, policy=self.model)
+
             self.current_step += self.n_envs
             self.callback.on_train_step_end(self.current_step, envs=self.train_envs, policy=self.model,
                                             train_steps=train_steps, train_info=train_info)
