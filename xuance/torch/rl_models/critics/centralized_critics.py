@@ -59,15 +59,15 @@ class CentralizedStateValueCritic(Module):
     def forward(self,
                 observations: AgentGroupedTensor,
                 agent_indices: AgentGroupedTensor,
-                expanded_states: Optional[Tensor] = None,  # shape: batch * T * dim_S or batch * T * N * dim_S (for RNN)
+                expanded_states: Optional[Tensor] = None,  # batch * N * [T *] dim_S
                 rnn_states: Dict[str, RNN_State | dict] = None,
                 **kwargs) -> MultiAgentModelOutput:
-        rnn_states_new, rep_out, obs_features, evalQ = {}, {}, {}, {}
+        rnn_states_new, rep_out, obs_features = {}, {}, []
         input_shape = observations.grouped_tensor[self.group_keys[0]].shape
         batch_size = input_shape[0]
         seq_len = input_shape[2] if self.use_rnn else 1
 
-        for group, group_agents in self.groups.items():
+        for group in self.group_keys:
             n_agent = self.n_group_agents[group]
             batch_shape = (batch_size, n_agent, seq_len) if self.use_rnn else (batch_size, n_agent)
 
@@ -81,13 +81,10 @@ class CentralizedStateValueCritic(Module):
                                                                 **input_kwargs)
             rep_out[group] = representation_output
             rnn_states_new[group] = representation_output.rnn_states
-            # Features shape: batch_size * n_agent * seq_len * feature_dim
-            group_obs_features = representation_output.embeddings.reshape(*batch_shape, -1)
+            obs_features.append(representation_output.embeddings.reshape(*batch_shape, -1))
 
-            for i, agent_key in enumerate(group_agents):
-                obs_features[agent_key] = group_obs_features[:, i]
-
-        critic_input = torch.stack([obs_features[k] for k in self.agent_keys], dim=1)  # batch * N * ...
+        # Keep the shared agent axis and concatenate independent groups along the feature axis.
+        critic_input = torch.cat(obs_features, dim=-1)
         if expanded_states is not None:
             critic_input = torch.concat([expanded_states, critic_input], dim=-1)
         values = self.critic_head(critic_input, **kwargs)

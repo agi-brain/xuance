@@ -100,6 +100,15 @@ class OnPolicyMARLAgents(MARLAgents):
     def _build_model(self) -> Module:
         raise NotImplementedError
 
+    def _build_critic_states(self, state, batch_size: int) -> Optional[torch.Tensor]:
+        """Batch vectorized or single-environment states for a one-step critic call."""
+        if not self.use_global_state or state is None:
+            return None
+        if isinstance(state, (list, tuple)):
+            state = np.asarray(state)
+        states = torch.as_tensor(state, dtype=torch.float32, device=self.device).reshape(batch_size, -1)
+        return states.unsqueeze(1) if self.use_rnn else states
+
     def store_experience(
             self,
             obs_list: List[dict],
@@ -271,7 +280,7 @@ class OnPolicyMARLAgents(MARLAgents):
                 for i, agent in enumerate(agent_keys):
                     log_pi_a_dict[agent] = log_pi_a[:, i].cpu().numpy()
 
-            values_model_output = self.model.get_values(state=state if self.use_global_state else None,
+            values_model_output = self.model.get_values(states=self._build_critic_states(state, batch_size),
                                                         observations=obs_input,
                                                         agent_indices=agent_indices,
                                                         rnn_states=rnn_states_critic)
@@ -345,7 +354,7 @@ class OnPolicyMARLAgents(MARLAgents):
             rnn_states_critic_i = None
 
         obs_input, agent_indices, _ = self._build_inputs([obs_dict])
-        values_model_output = self.model.get_values(state=state if self.use_global_state else None,
+        values_model_output = self.model.get_values(states=self._build_critic_states(state, 1),
                                                     observations=obs_input,
                                                     agent_indices=agent_indices,
                                                     rnn_states=rnn_states_critic_i)
@@ -603,6 +612,9 @@ class OnPolicyMARLAgents(MARLAgents):
 
                     obs_list[i] = info[i]["reset_obs"]
                     envs.buf_obs[i] = info[i]["reset_obs"]
+                    if self.use_global_state:
+                        state[i] = info[i]["reset_state"]
+                        envs.buf_state[i] = info[i]["reset_state"]
                     if self.use_actions_mask:
                         avail_actions[i] = info[i]["reset_avail_actions"]
                         envs.buf_avail_actions[i] = info[i]["reset_avail_actions"]

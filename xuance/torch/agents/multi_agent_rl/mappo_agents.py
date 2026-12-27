@@ -152,7 +152,7 @@ class MAPPO_Agents(IPPO_Agents):
 
         obs_input, agent_indices, _ = self._build_inputs([obs_dict])
 
-        values_model_output = self.model.get_values(state=state if self.use_global_state else None,
+        values_model_output = self.model.get_values(states=self._build_critic_states(state, 1),
                                                     observations=obs_input,
                                                     agent_indices=agent_indices,
                                                     rnn_states=rnn_states_critic_i)
