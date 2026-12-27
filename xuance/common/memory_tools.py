@@ -153,6 +153,7 @@ class Buffer(ABC):
         self.advantages: Optional[np.ndarray] = None
         self.ptr = 0  # last data pointer
         self.size = 0  # current buffer size per environment.
+        self.allocate_memory()
 
     @property
     def full(self):
@@ -167,6 +168,10 @@ class Buffer(ABC):
         """Return whether the buffer contains enough transitions to sample a batch."""
         threshold = max(1, int(min_size if min_size is not None else getattr(self, "batch_size", 1)))
         return self.size > 0 and self.sample_count >= threshold
+
+    @abstractmethod
+    def allocate_memory(self, *args, **kwargs):
+        raise NotImplementedError
 
     @abstractmethod
     def store(self, *args):
@@ -248,7 +253,8 @@ class DummyOnPolicyBuffer(Buffer):
                  gamma: float = 0.99,
                  gae_lam: float = 0.95):
         self.buffer_size = horizon_size * n_envs
-        super(DummyOnPolicyBuffer, self).__init__(observation_space, action_space, auxiliary_shape, n_envs, self.buffer_size)
+        super(DummyOnPolicyBuffer, self).__init__(observation_space, action_space, auxiliary_shape, n_envs,
+                                                  self.buffer_size)
         self.horizon_size = horizon_size
         self.n_size = self.horizon_size
         self.use_gae, self.use_advnorm = use_gae, use_advnorm
@@ -260,26 +266,60 @@ class DummyOnPolicyBuffer(Buffer):
     def full(self):
         return self.size >= self.n_size
 
-    def clear(self):
-        self.ptr, self.size = 0, 0
+    def allocate_memory(self):
         self.observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
         self.actions = create_memory(space2shape(self.action_space), self.n_envs, self.n_size)
         self.rewards = create_memory((), self.n_envs, self.n_size)
         self.returns = create_memory((), self.n_envs, self.n_size)
         self.values = create_memory((), self.n_envs, self.n_size)
-        self.terminals = create_memory((), self.n_envs, self.n_size)
+        self.dones = create_memory((), self.n_envs, self.n_size, dtype=np.bool_)
+        self.final_values = create_memory((), self.n_envs, self.n_size)
         self.advantages = create_memory((), self.n_envs, self.n_size)
         self.auxiliary_infos = create_memory(self.auxiliary_shape, self.n_envs, self.n_size)
 
-    def store(self, obs, acts, rews, value, terminals, aux_info=None):
+    def clear(self):
+        self.ptr, self.size = 0, 0
+
+    def store(self, obs, acts, rews, value, dones, final_values, aux_info=None):
         store_element(obs, self.observations, self.ptr)
         store_element(acts, self.actions, self.ptr)
         store_element(rews, self.rewards, self.ptr)
         store_element(value, self.values, self.ptr)
-        store_element(terminals, self.terminals, self.ptr)
+        store_element(dones, self.dones, self.ptr)
+        store_element(final_values, self.final_values, self.ptr)
         store_element(aux_info, self.auxiliary_infos, self.ptr)
         self.ptr = (self.ptr + 1) % self.n_size
         self.size = min(self.size + 1, self.n_size)
+
+    def finish_rollout(self, last_values: np.ndarray):
+        """
+        Compute advantages and returns for all environments.
+
+        last_values: [n_envs]
+        """
+        assert self.full
+
+        next_values = np.concatenate([self.values[:, 1:], last_values[:, None]], axis=1)  # [N, T]
+
+        # Normal transitions: V(s_{t+1})
+        # Terminated transitions: 0
+        # Truncated transitions: V(s_{t+1})
+        bootstrap_values = np.where(self.dones, self.final_values, next_values)
+
+        # Compute TD errors in parallel.
+        deltas = self.rewards + self.gamma * bootstrap_values - self.values
+
+        if self.use_gae:
+            gae = np.zeros_like(last_values)
+
+            # Only loop over the temporal dimension.
+            for t in reversed(range(self.horizon_size)):
+                gae = deltas[:, t] + self.gamma * self.gae_lam * np.where(self.dones[:, t], 0.0, gae)
+                self.advantages[:, t] = gae
+        else:
+            self.advantages[:] = deltas
+
+        self.returns[:] = self.advantages + self.values
 
     def finish_path(self, val, i):
         if self.full:
@@ -390,7 +430,8 @@ class DummyOffPolicyBuffer(Buffer):
                  n_envs: int,
                  buffer_size: int,
                  batch_size: int):
-        super(DummyOffPolicyBuffer, self).__init__(observation_space, action_space, auxiliary_shape, n_envs, buffer_size)
+        super(DummyOffPolicyBuffer, self).__init__(observation_space, action_space, auxiliary_shape, n_envs,
+                                                   buffer_size)
         self.batch_size = batch_size
         assert buffer_size % self.n_envs == 0, "buffer_size must be divisible by the number of envs (parallels)"
         self.n_size = buffer_size // self.n_envs

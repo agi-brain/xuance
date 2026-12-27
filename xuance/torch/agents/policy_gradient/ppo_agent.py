@@ -121,71 +121,79 @@ class PPO_Agent(OnPolicyAgent):
             value = policy_out.values
             if self.train_envs.data_backend == "numpy":
                 env_actions = policy_out.env_actions.cpu().numpy()
-            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(env_actions)
+            next_obs, rewards, terminated, truncated, infos = self.train_envs.step(env_actions)
             aux_info = self.get_aux_info(policy_out)
 
-            self.callback.on_train_step(self.current_step, envs=self.train_envs, policy=self.model,
+            self.callback.on_train_step(self.current_step, envs=self.train_envs, model=self.model,
                                         obs=obs, policy_out=policy_out, vals=value, next_obs=next_obs,
-                                        rewards=rewards, terminals=terminals, truncations=truncations,
+                                        rewards=rewards, terminated=terminated, truncated=truncated,
                                         infos=infos, aux_info=aux_info, train_steps=train_steps)
 
+            # Actions that will be stored into the replay buffer
             buffer_actions = policy_out.env_actions if self.is_tensor_memory else env_actions
-            self.memory.store(obs, buffer_actions, self._process_reward(rewards), value, terminals, aux_info)
-            if self.memory.full:
-                vals = self.get_terminated_values(next_obs)
-                for i in range(self.n_envs):
-                    if terminals[i]:
-                        self.memory.finish_path(0.0, i)
-                    else:
-                        self.memory.finish_path(vals[i], i)
+            self.returns = self.gamma * self.returns + rewards
+
+            dones = terminated | truncated
+            if self.train_envs.data_backend == "numpy":
+                final_values = np.zeros_like(value)
+            elif self.train_envs.data_backend == "torch":
+                final_values = torch.zeros_like(value, device=self.device)
+            else:
+                raise NotImplementedError
+
+            if "final_indices" in infos:
+                final_indices = infos["final_indices"]
+
+                self.ret_rms.update(self.returns[final_indices])
+                self.returns[final_indices] = 0.0
+                self.current_episode[final_indices] += 1
+
+                if self.compute_final_obs:
+                    timeout_mask = ~terminated[final_indices]
+                    timeout_indices = final_indices[timeout_mask]
+                    if len(timeout_indices) > 0:
+                        timeout_obs = infos["final_obs"][timeout_mask]
+                        final_values[timeout_indices] = self.get_terminated_values(timeout_obs)
+
+                episode_info = {
+                    f"Episode-Steps/rank_{self.rank}": infos["episode_steps"][final_indices].mean(),
+                    f"Train-Episode-Rewards/rank_{self.rank}": infos["episode_rewards"][final_indices].mean()
+                }
+                self.log_infos(episode_info, self.current_step)
+                train_info.update(episode_info)
+                self.callback.on_train_episode_info(envs=self.train_envs, policy=self.model)
+
+            self.memory.store(
+                obs, buffer_actions, self._process_reward(rewards), value, dones, final_values, aux_info
+            )
+
+            obs = deepcopy(next_obs)
+            self.current_step += self.n_envs
+
+            if self.memory.full:  # If the replay buffer is full, train the model, and finally clear the buffer.
+
+                if self.train_envs.data_backend == "numpy":
+                    indices = np.where(~dones)[0]  # Get environment indices that is not terminated.
+                    last_values = np.zeros_like(value)
+                elif self.train_envs.data_backend == "torch":
+                    indices = torch.where(~dones)[0]
+                    last_values = torch.zeros_like(value, device=self.device)
+                else:
+                    raise NotImplementedError
+
+                if len(indices) > 0:
+                    last_values[indices] = self.get_terminated_values(obs[indices])
+
+                self.memory.finish_rollout(last_values)
+
                 update_info = self.train_epochs(self.n_epochs)
                 self.log_infos(update_info, self.current_step)
                 train_info.update(update_info)
-                self.callback.on_train_epochs_end(self.current_step, policy=self.model, memory=self.memory,
+                self.callback.on_train_epochs_end(self.current_step, model=self.model, memory=self.memory,
                                                   current_episode=self.current_episode, train_steps=train_steps,
                                                   update_info=update_info)
                 self.memory.clear()
 
-            self.returns = self.gamma * self.returns + rewards
-            obs = deepcopy(next_obs)
-
-            dones = terminals | truncations
-            if dones.any():
-                if self.train_envs.data_backend == "numpy":
-                    finished_index = np.argwhere(dones).flatten()
-                else:
-                    finished_index = dones.argwhere().flatten()
-
-                self.ret_rms.update(self.returns[finished_index])
-                self.returns[finished_index] = 0.0
-
-                vals = self.get_terminated_values(next_obs)
-                if self.train_envs.data_backend == "numpy":
-                    vals_zeroslike = np.zeros_like(vals)
-                    finish_values = np.where(terminals, vals_zeroslike, vals)
-                else:
-                    vals_zeroslike = torch.zeros_like(vals)
-                    finish_values = torch.where(terminals, vals_zeroslike, vals)
-                self.memory.finish_path(finish_values[finished_index], finished_index)
-                obs[finished_index] = infos["reset_obs"]
-
-                self.current_episode[finished_index] += 1
-                for i in finished_index:
-                    if self.use_wandb:
-                        episode_info = {
-                            f"Episode-Steps/rank_{self.rank}/env-{i}": infos[i]["episode_step"],
-                            f"Train-Episode-Rewards/rank_{self.rank}/env-{i}": infos[i]["episode_score"]
-                        }
-                    else:
-                        episode_info = {
-                            f"Episode-Steps/rank_{self.rank}": {f"env-{i}": infos[i]["episode_step"]},
-                            f"Train-Episode-Rewards/rank_{self.rank}": {f"env-{i}": infos[i]["episode_score"]}
-                        }
-                    self.log_infos(episode_info, self.current_step)
-                    train_info.update(episode_info)
-                    self.callback.on_train_episode_info(envs=self.train_envs, policy=self.model)
-
-            self.current_step += self.n_envs
             self.callback.on_train_step_end(self.current_step, envs=self.train_envs, policy=self.model,
                                             train_steps=train_steps, train_info=train_info)
         return train_info

@@ -134,6 +134,7 @@ class Agent(ABC):
         self.use_rnn = getattr(config, "use_rnn", False)
         self.use_actions_mask = getattr(config, "use_actions_mask", False)
         self.is_tensor_memory = getattr(self.config, "use_tensor_memory", False)
+        self.compute_final_obs = getattr(config, "compute_final_obs", True)
         self.distributed_training = getattr(config, "distributed_training", False)
         if self.distributed_training:
             self.world_size = int(os.environ['WORLD_SIZE'])

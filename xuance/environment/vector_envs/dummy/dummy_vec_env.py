@@ -14,6 +14,7 @@ class DummyVecEnv(VecEnv):
         env_fns: environment function.
         env_seed: the random seed for the first environment.
     """
+
     def __init__(self, env_fns, env_seed):
         self.waiting = False
         self.closed = False
@@ -34,6 +35,8 @@ class DummyVecEnv(VecEnv):
 
         self.actions = None
         self.max_episode_steps = env.max_episode_steps
+        self.current_steps = np.zeros((self.num_envs,), dtype=np.int64)
+        self.episode_rewards = np.zeros((self.num_envs,), dtype=np.float32)
 
     def reset(self):
         for e in range(self.num_envs):
@@ -43,6 +46,8 @@ class DummyVecEnv(VecEnv):
         self.buf_terminated = np.zeros((self.num_envs,), dtype=np.bool_)
         self.buf_truncated = np.zeros((self.num_envs,), dtype=np.bool_)
         self.buf_rewards = np.zeros((self.num_envs,), dtype=np.float32)
+        self.current_steps = np.zeros((self.num_envs,), dtype=np.int64)
+        self.episode_rewards = np.zeros((self.num_envs,), dtype=np.float32)
         return self.buf_obs.copy(), self.buf_info.copy()
 
     def step_async(self, actions):
@@ -65,20 +70,55 @@ class DummyVecEnv(VecEnv):
     def step_wait(self):
         if not self.waiting:
             raise NotSteppingError
+
+        final_indices = []
+        final_obs = []
+
         for e in range(self.num_envs):
-            action = self.actions[e]
-            obs, self.buf_rewards[e], self.buf_terminated[e], self.buf_truncated[e], self.buf_info[e] = self.envs[e].step(action)
-            if self.buf_terminated[e] or self.buf_truncated[e]:
-                obs_reset, _ = self.envs[e].reset()
-                self.buf_info[e]["reset_obs"] = obs_reset
+
+            obs, reward, terminated, truncated, info = self.envs[e].step(self.actions[e])
+
+            self.buf_rewards[e] = reward
+            self.buf_terminated[e] = terminated
+            self.buf_truncated[e] = truncated
+
+            self.current_steps[e] += 1
+            self.episode_rewards[e] += reward
+
+            if terminated or truncated:
+                final_indices.append(e)
+                final_obs.append(obs.copy())
+
+                obs, info = self.envs[e].reset()
+
             self._save_obs(e, obs)
+            self._save_infos(e, info)
+
         self.waiting = False
-        return self.buf_obs.copy(), self.buf_rewards.copy(), self.buf_terminated.copy(), self.buf_truncated.copy(), self.buf_info.copy()
+
+        infos = {
+            "envs_info": self.buf_info.copy(),
+        }
+
+        if final_indices:
+            infos.update({
+                "final_indices": np.asarray(final_indices, dtype=np.int64),
+                "final_obs": np.stack(final_obs),
+                "episode_steps": self.current_steps.copy(),
+                "episode_rewards": self.episode_rewards.copy(),
+            })
+            # clear episode steps count and cumulated rewards
+            self.current_steps[final_indices] = 0
+            self.episode_rewards[final_indices] = 0.0
+
+        return (self.buf_obs.copy(), self.buf_rewards.copy(), self.buf_terminated.copy(), self.buf_truncated.copy(),
+                infos)
 
     def close_extras(self):
         self.closed = True
         for env in self.envs:
-            try: env.close()
+            try:
+                env.close()
             except:
                 pass
 
@@ -101,4 +141,3 @@ class DummyVecEnv_Atari(DummyVecEnv):
     def __init__(self, env_fns, env_seed):
         super(DummyVecEnv_Atari, self).__init__(env_fns, env_seed)
         self.buf_obs = np.zeros(combined_shape(self.num_envs, self.obs_shape), dtype=np.uint8)
-
