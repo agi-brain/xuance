@@ -23,6 +23,19 @@ class TestMAPPOGlobalState(unittest.TestCase):
             with case, self._agent(shared, recurrent, use_state) as agent:
                 self._compare_values(agent, agent.train_envs, use_state)
 
+    def test_first_transition_uses_pre_step_inputs(self):
+        """DummyVec replaces entries in its buffers while the agents are stepping."""
+        with self._agent(shared=True, recurrent=False, use_state=True) as agent:
+            envs = agent.train_envs
+            states = np.stack(envs.buf_state)
+            observations = {key: np.stack([obs[key] for obs in envs.buf_obs]) for key in agent.agent_keys}
+            agent.train(train_steps=1)
+
+            data = agent.memory.data
+            np.testing.assert_array_equal(data["state"][:, 0], states)
+            for key in agent.agent_keys:
+                np.testing.assert_array_equal(data["obs"][key][:, 0], observations[key])
+
     def test_staggered_truncation(self):
         """The next episode starts with its own state even when another env continues."""
         with self._agent(shared=False, recurrent=True, use_state=True) as agent:
@@ -33,8 +46,9 @@ class TestMAPPOGlobalState(unittest.TestCase):
 
             # The third completed episode is the second episode of environment 1.
             data = agent.memory.data
-            expected = np.concatenate([data["obs"][key][2, 0] for key in agent.agent_keys])
-            np.testing.assert_array_equal(data["state"][2, 0], expected)
+            for episode in (0, 1, 2):
+                expected = np.concatenate([data["obs"][key][episode, 0] for key in agent.agent_keys])
+                np.testing.assert_array_equal(data["state"][episode, 0], expected)
             np.testing.assert_array_equal(envs.buf_state[1], envs.buf_info[1]["reset_state"])
 
     def test_shared_recurrent_reset(self):
