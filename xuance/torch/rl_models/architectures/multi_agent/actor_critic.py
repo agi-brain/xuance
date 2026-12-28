@@ -196,17 +196,9 @@ class MultiAgentActorCritic(IndependentActorCritic):
                 "agent_indices": agent_indices
             }
             if self.use_rnn:
-                if states is not None:
-                    expanded_states = states.unsqueeze(1).repeat(1, n_agent, 1, 1)  # batch * T * N * dim_S
-                else:
-                    expanded_states = None
                 critic_kwargs["rnn_states"] = rnn_states[group]
-            else:
-                if states is not None:
-                    expanded_states = states.unsqueeze(1).repeat(1, self.n_agents, 1)  # batch * N * dim_S
-                else:
-                    expanded_states = None
-            critic_kwargs["expanded_states"] = expanded_states
+            if states is not None:
+                critic_kwargs["expanded_states"] = states.unsqueeze(1).expand(*batch_shape, -1)
 
             critic_out = self.critics[group](**critic_kwargs)
 
@@ -217,6 +209,20 @@ class MultiAgentActorCritic(IndependentActorCritic):
             values=AgentGroupedTensor(values, self.grouping),
             critic_rnn_states=rnn_states_new
         )
+
+    def _rnn_batch_indices(self, i_env: int, group: str) -> list:
+        # The packed batch is ordered first by environment, then by agent.
+        n_agents = self.n_group_agents[group]
+        return list(range(i_env * n_agents, (i_env + 1) * n_agents))
+
+    def init_actor_rnn_states_item(self, i_env: int,
+                                   rnn_states: Dict[str, RNN_State] = None) -> Dict[str, RNN_State]:
+        """Reset the actor states of all agents in one environment."""
+        assert self.use_rnn is True, "This method cannot be called when self.use_rnn is False."
+        for group in self.group_keys:
+            rnn_states[group] = self.actors[group].representation.obs_representation.init_rnn_states_item(
+                self._rnn_batch_indices(i_env, group), rnn_states[group])
+        return rnn_states
 
     def init_critic_rnn_states(self, batch_size: int) -> Dict[str, Dict[str, RNN_State]] | None:
         rnn_states = None
@@ -234,10 +240,9 @@ class MultiAgentActorCritic(IndependentActorCritic):
             rnn_states: Dict[str, Dict[str, RNN_State]] = None
     ) -> Dict[str, Dict[str, RNN_State]]:
         assert self.use_rnn is True, "This method cannot be called when self.use_rnn is False."
-        batch_index = [i_env, ]
         for group in self.group_keys:
             rnn_states[group] = {k: self.critics[group].representations[k].obs_representation.init_rnn_states_item(
-                batch_index, rnn_states[group][k]) for k in self.group_keys}
+                self._rnn_batch_indices(i_env, k), rnn_states[group][k]) for k in self.group_keys}
         return rnn_states
 
 
