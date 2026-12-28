@@ -679,12 +679,13 @@ class PerOffPolicyBuffer(Buffer):
 
     def _sample_proportional(self, env_idx, batch_size):
         res = []
-        p_total = self._it_sum[env_idx].sum(0, self.size - 1)
+        p_total = self._it_sum[env_idx].sum(0, self.size)
         every_range_len = p_total / batch_size
         for i in range(batch_size):
             mass = random.random() * every_range_len + i * every_range_len
             idx = self._it_sum[env_idx].find_prefixsum_idx(mass)
-            res.append(int(idx))
+            # A draw in the last stratum can round up to p_total.
+            res.append(min(int(idx), self.size - 1))
         return res
 
     def clear(self):
@@ -721,16 +722,10 @@ class PerOffPolicyBuffer(Buffer):
         for i in range(self.n_envs):
             idxes = self._sample_proportional(i, int(self.batch_size / self.n_envs))
 
-            weights_ = []
-            p_min = self._it_min[i].min() / self._it_sum[i].sum()
-            max_weight = p_min * self.size ** (-beta)
-
-            for idx in idxes:
-                p_sample = self._it_sum[i][idx] / self._it_sum[i].sum()
-                weight = p_sample * self.size ** (-beta)
-                weights_.append(weight / max_weight)
+            # Normalizing (N * P(i)) ** -beta cancels N and the total priority.
+            min_priority = self._it_min[i].min(0, self.size)
             step_choices[i] = idxes
-            weights[i] = np.array(weights_)
+            weights[i] = [(min_priority / self._it_sum[i][idx]) ** beta for idx in idxes]
         step_choices = step_choices.astype(np.int64)
 
         samples_dict = {
