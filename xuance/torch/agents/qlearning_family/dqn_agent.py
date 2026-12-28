@@ -25,10 +25,6 @@ class DQN_Agent(OffPolicyAgent):
             callback: Optional[BaseCallback] = None
     ):
         super(DQN_Agent, self).__init__(config, envs, observation_space, action_space, callback)
-        self.start_greedy, self.end_greedy = config.start_greedy, config.end_greedy
-        self.e_greedy = config.start_greedy
-        self.delta_egreedy = (self.start_greedy - self.end_greedy) / (config.decay_step_greedy / self.n_envs)
-
         self.model = self._build_model()  # build RL model
         self.memory = self._build_memory()  # build memory
         self.learner = self._build_learner(self.config, self.model, self.callback)  # build learner

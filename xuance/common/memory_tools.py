@@ -153,7 +153,11 @@ class Buffer(ABC):
         self.advantages: Optional[np.ndarray] = None
         self.ptr = 0  # last data pointer
         self.size = 0  # current buffer size per environment.
+        self.clear()
         self.allocate_memory()
+
+    def clear(self):
+        self.ptr, self.size = 0, 0
 
     @property
     def full(self):
@@ -175,10 +179,6 @@ class Buffer(ABC):
 
     @abstractmethod
     def store(self, *args):
-        raise NotImplementedError
-
-    @abstractmethod
-    def clear(self, *args):
         raise NotImplementedError
 
     @abstractmethod
@@ -277,9 +277,6 @@ class DummyOnPolicyBuffer(Buffer):
         self.advantages = create_memory((), self.n_envs, self.n_size)
         self.auxiliary_infos = create_memory(self.auxiliary_shape, self.n_envs, self.n_size)
 
-    def clear(self):
-        self.ptr, self.size = 0, 0
-
     def store(self, obs, acts, rews, value, dones, final_values, aux_info=None):
         store_element(obs, self.observations, self.ptr)
         store_element(acts, self.actions, self.ptr)
@@ -320,31 +317,6 @@ class DummyOnPolicyBuffer(Buffer):
             self.advantages[:] = deltas
 
         self.returns[:] = self.advantages + self.values
-
-    def finish_path(self, val, i):
-        if self.full:
-            path_slice = np.arange(self.start_ids[i], self.n_size).astype(np.int32)
-        else:
-            path_slice = np.arange(self.start_ids[i], self.ptr).astype(np.int32)
-        vs = np.append(np.array(self.values[i, path_slice]), [val], axis=0)
-        if self.use_gae:  # use gae
-            rewards = np.array(self.rewards[i, path_slice])
-            advantages = np.zeros_like(rewards)
-            dones = np.array(self.terminals[i, path_slice])
-            last_gae_lam = 0
-            step_nums = len(path_slice)
-            for t in reversed(range(step_nums)):
-                delta = rewards[t] + (1 - dones[t]) * self.gamma * vs[t + 1] - vs[t]
-                advantages[t] = last_gae_lam = delta + (1 - dones[t]) * self.gamma * self.gae_lam * last_gae_lam
-            returns = advantages + vs[:-1]
-        else:
-            rewards = np.append(np.array(self.rewards[i, path_slice]), [val], axis=0)
-            returns = discount_cumsum(rewards, self.gamma)[:-1]
-            advantages = rewards[:-1] + self.gamma * vs[1:] - vs[:-1]
-
-        self.returns[i, path_slice] = returns
-        self.advantages[i, path_slice] = advantages
-        self.start_ids[i] = self.ptr
 
     def sample(self, indexes):
         assert self.full, "Not enough transitions for on-policy buffer to random sample"
@@ -398,14 +370,14 @@ class DummyOnPolicyBuffer_Atari(DummyOnPolicyBuffer):
         super(DummyOnPolicyBuffer_Atari, self).__init__(observation_space, action_space, auxiliary_shape,
                                                         n_envs, horizon_size, use_gae, use_advnorm, gamma, gae_lam)
 
-    def clear(self):
-        self.ptr, self.size = 0, 0
+    def allocate_memory(self):
         self.observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size, np.uint8)
         self.actions = create_memory(space2shape(self.action_space), self.n_envs, self.n_size)
         self.rewards = create_memory((), self.n_envs, self.n_size)
         self.returns = create_memory((), self.n_envs, self.n_size)
         self.values = create_memory((), self.n_envs, self.n_size)
-        self.terminals = create_memory((), self.n_envs, self.n_size)
+        self.dones = create_memory((), self.n_envs, self.n_size, dtype=np.bool_)
+        self.final_values = create_memory((), self.n_envs, self.n_size)
         self.advantages = create_memory((), self.n_envs, self.n_size)
         self.auxiliary_infos = create_memory(self.auxiliary_shape, self.n_envs, self.n_size)
 
@@ -435,9 +407,8 @@ class DummyOffPolicyBuffer(Buffer):
         self.batch_size = batch_size
         assert buffer_size % self.n_envs == 0, "buffer_size must be divisible by the number of envs (parallels)"
         self.n_size = buffer_size // self.n_envs
-        self.clear()
 
-    def clear(self):
+    def allocate_memory(self):
         self.observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
         self.next_observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
         self.actions = create_memory(space2shape(self.action_space), self.n_envs, self.n_size)
@@ -445,12 +416,18 @@ class DummyOffPolicyBuffer(Buffer):
         self.rewards = create_memory((), self.n_envs, self.n_size)
         self.terminals = create_memory((), self.n_envs, self.n_size)
 
-    def store(self, obs, acts, rews, terminals, next_obs):
-        store_element(obs, self.observations, self.ptr)
-        store_element(acts, self.actions, self.ptr)
-        store_element(rews, self.rewards, self.ptr)
+    def store(self, observations, actions, rewards, terminals, next_obs,
+              final_indices=None, final_obs=None):
+        store_element(observations, self.observations, self.ptr)
+        store_element(actions, self.actions, self.ptr)
+        store_element(rewards, self.rewards, self.ptr)
         store_element(terminals, self.terminals, self.ptr)
         store_element(next_obs, self.next_observations, self.ptr)
+
+        # Restore pre-reset observations for completed episodes.
+        if final_indices is not None:
+            self.next_observations[final_indices, self.ptr] = final_obs
+
         self.ptr = (self.ptr + 1) % self.n_size
         self.size = min(self.size + 1, self.n_size)
 

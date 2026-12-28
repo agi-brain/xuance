@@ -56,18 +56,11 @@ class OffPolicyAgent(Agent):
         self.start_greedy = getattr(config, "start_greedy", None)
         self.end_greedy = getattr(config, "end_greedy", None)
         self.e_greedy = self.start_greedy
-        if (self.start_greedy is not None) and (self.end_greedy is not None):
-            self.delta_egreedy = (self.start_greedy - self.end_greedy) / (config.decay_step_greedy / self.n_envs)
-        else:
-            self.delta_egreedy = None
 
         self.start_noise = getattr(config, "start_noise", None)
         self.end_noise = getattr(config, "end_noise", None)
         self.noise_scale = self.start_noise
-        if self.start_noise is not None and self.end_noise is not None:
-            self.delta_noise = (self.start_noise - self.end_noise) / (config.running_steps / self.n_envs)
-        else:
-            self.delta_noise = None
+
         self.actions_low = getattr(self.action_space, "low", None)
         self.actions_high = getattr(self.action_space, "high", None)
         self.actions_low_tensor = self._to_tensor(self.actions_low)
@@ -131,11 +124,11 @@ class OffPolicyAgent(Agent):
 
     def _update_explore_factor(self):
         if self.e_greedy is not None:
-            if self.e_greedy > self.end_greedy:
-                self.e_greedy = self.start_greedy - self.current_step * self.delta_egreedy
+            progress = min(self.current_step / self.config.decay_step_greedy, 1.0)
+            self.e_greedy = self.start_greedy + progress * (self.end_greedy - self.start_greedy)
         elif self.noise_scale is not None:
-            if self.noise_scale >= self.end_noise:
-                self.noise_scale = self.start_noise - self.current_step * self.delta_noise
+            progress = min(self.current_step / self.config.running_steps, 1.0)
+            self.noise_scale = self.start_noise + progress * (self.end_noise - self.start_noise)
         else:
             return
 
@@ -179,9 +172,6 @@ class OffPolicyAgent(Agent):
         if not test_mode:
             actions = self.exploration(actions)
 
-        if not self.is_tensor_memory:
-            actions = actions.cpu().numpy()
-
         return ActionOutput(env_actions=actions)
 
     def train_epochs(self, n_epochs=1) -> dict:
@@ -223,21 +213,55 @@ class OffPolicyAgent(Agent):
                 instance, and episode-level statistics are logged via callbacks.
         """
         train_info = {}
-        obs = self.train_envs.buf_obs
+        if isinstance(self.train_envs.buf_obs, torch.Tensor):
+            obs = self.train_envs.buf_obs.clone()
+        else:
+            obs = deepcopy(self.train_envs.buf_obs)
         for _ in tqdm(range(train_steps)):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, test_mode=False)
-            actions = policy_out.env_actions
-            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(actions)
+            env_actions = policy_out.env_actions
+            if self.train_envs.data_backend == "numpy":
+                env_actions = env_actions.cpu().numpy()
+            next_obs, rewards, terminated, truncated, infos = self.train_envs.step(env_actions)
 
             self.callback.on_train_step(self.current_step, envs=self.train_envs, model=self.model,
                                         obs=obs, policy_out=policy_out, next_obs=next_obs, rewards=rewards,
-                                        terminals=terminals, truncations=truncations, infos=infos,
+                                        terminated=terminated, truncated=truncated, infos=infos,
                                         train_steps=train_steps)
 
-            self.memory.store(obs, actions, self._process_reward(rewards), terminals,
-                              self._process_observation(next_obs))
+            # Actions that will be stored into the replay buffer
+            buffer_actions = policy_out.env_actions if self.is_tensor_memory else env_actions
+            self.returns = self.gamma * self.returns + rewards
+
+            final_indices = infos.get("final_indices")
+            final_obs = None
+
+            if final_indices is not None:
+                final_obs = self._process_observation(infos["final_obs"])
+
+                self.ret_rms.update(self.returns[final_indices])
+                self.returns[final_indices] = 0.0
+                self.current_episode[final_indices] += 1
+
+                episode_info = {
+                    f"Episode-Steps/rank_{self.rank}": infos["episode_steps"][final_indices].mean(),
+                    f"Train-Episode-Rewards/rank_{self.rank}": infos["episode_rewards"][final_indices].mean()
+                }
+                self.log_infos(episode_info, self.current_step)
+                train_info.update(episode_info)
+                self.callback.on_train_episode_info(envs=self.train_envs, model=self.model,
+                                                    infos=infos, rank=self.rank, use_wandb=self.use_wandb,
+                                                    current_step=self.current_step,
+                                                    current_episode=self.current_episode,
+                                                    train_steps=train_steps)
+
+            self.memory.store(
+                obs, buffer_actions, self._process_reward(rewards), terminated, self._process_observation(next_obs),
+                final_indices=final_indices, final_obs=final_obs
+            )
+
             if self._can_update_policy():
                 update_info = self.train_epochs(n_epochs=self.n_epochs)
                 self.log_infos(update_info, self.current_step)
@@ -246,36 +270,7 @@ class OffPolicyAgent(Agent):
                                                   current_episode=self.current_episode, train_steps=train_steps,
                                                   update_info=update_info)
 
-            self.returns = self.gamma * self.returns + rewards
             obs = deepcopy(next_obs)
-            for i in range(self.n_envs):
-                if terminals[i] or truncations[i]:
-                    if self.atari and (not truncations[i]):
-                        pass
-                    else:
-                        obs[i] = infos[i]["reset_obs"]
-                        self.train_envs.buf_obs[i] = obs[i]
-                        self.ret_rms.update(self.returns[i:i + 1])
-                        self.returns[i] = 0.0
-                        self.current_episode[i] += 1
-                        if self.use_wandb:
-                            episode_info = {
-                                f"Episode-Steps/rank_{self.rank}/env-{i}": infos[i]["episode_step"],
-                                f"Train-Episode-Rewards/rank_{self.rank}/env-{i}": infos[i]["episode_score"]
-                            }
-                        else:
-                            episode_info = {
-                                f"Episode-Steps/rank_{self.rank}": {f"env-{i}": infos[i]["episode_step"]},
-                                f"Train-Episode-Rewards/rank_{self.rank}": {f"env-{i}": infos[i]["episode_score"]}
-                            }
-                        self.log_infos(episode_info, self.current_step)
-                        train_info.update(episode_info)
-                        self.callback.on_train_episode_info(envs=self.train_envs, model=self.model, env_id=i,
-                                                            infos=infos, rank=self.rank, use_wandb=self.use_wandb,
-                                                            current_step=self.current_step,
-                                                            current_episode=self.current_episode,
-                                                            train_steps=train_steps)
-
             self.current_step += self.n_envs
             self._update_explore_factor()
             self.callback.on_train_step_end(self.current_step, envs=self.train_envs, model=self.model,
@@ -328,7 +323,10 @@ class OffPolicyAgent(Agent):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, test_mode=True)
-            next_obs, rewards, terminals, truncations, infos = test_envs.step(policy_out.env_actions)
+            env_actions = policy_out.env_actions
+            if self.train_envs.data_backend == "numpy":
+                env_actions = env_actions.cpu().numpy()
+            next_obs, rewards, terminals, truncations, infos = test_envs.step(env_actions)
             if self.config.render_mode == "rgb_array" and self.render:
                 images = test_envs.render(self.config.render_mode)
                 for idx, img in enumerate(images):
@@ -340,19 +338,16 @@ class OffPolicyAgent(Agent):
                                        current_train_step=self.current_step,
                                        current_step=current_step, current_episode=current_episode)
 
-            obs = deepcopy(next_obs)
-            for i in range(num_envs):
-                if terminals[i] or truncations[i]:
-                    if self.atari and (not truncations[i]):
-                        pass
-                    else:
-                        obs[i] = infos[i]["reset_obs"]
-                        scores.append(infos[i]["episode_score"])
-                        current_episode += 1
-                        if best_score < infos[i]["episode_score"]:
-                            best_score = infos[i]["episode_score"]
-                            episode_videos = videos[i].copy()
+            final_indices = infos.get("final_indices")
 
+            if final_indices is not None:
+                scores.extend(infos["episode_rewards"])
+                current_episode += len(final_indices)
+                for i, r in enumerate(infos["episode_rewards"][final_indices]):
+                    best_score = max(best_score, r)
+                    episode_videos = videos[final_indices[i]]
+
+            obs = deepcopy(next_obs)
             current_step += num_envs
 
         if self.config.render_mode == "rgb_array" and self.render:
