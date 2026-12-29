@@ -330,6 +330,8 @@ class OnPolicyAgent(Agent):
         Notes:
             - This method resets the evaluation environments at the beginning of testing and steps them
                 until `test_episodes` episodes are completed.
+            - DummyVecEnv returns reset observations and batched episode rewards, while SubprocVecEnv provides
+                reset observations and scores in the individual environment infos.
             - When `render_mode == "rgb_array"` and `self.render` is True, the method records frames and logs
                 the best-scoring episode as a video.
             - By default, this implementation updates `obs_rms` during testing. If you want to avoid contaminating
@@ -352,6 +354,8 @@ class OnPolicyAgent(Agent):
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, deterministic=deterministic_policy)
             acts = policy_out.env_actions
+            if test_envs.data_backend == "numpy" and torch.is_tensor(acts):
+                acts = acts.cpu().numpy()
             next_obs, rewards, terminals, truncations, infos = test_envs.step(acts)
             if self.config.render_mode == "rgb_array" and self.render:
                 images = test_envs.render(self.config.render_mode)
@@ -370,11 +374,15 @@ class OnPolicyAgent(Agent):
                     if self.atari and (not truncations[i]):
                         pass
                     else:
-                        obs[i] = infos[i]["reset_obs"]
-                        scores.append(infos[i]["episode_score"])
+                        if isinstance(infos, dict):
+                            score = float(infos["episode_rewards"][i])
+                        else:
+                            obs[i] = infos[i]["reset_obs"]
+                            score = infos[i]["episode_score"]
+                        scores.append(score)
                         current_episode += 1
-                        if best_score < infos[i]["episode_score"]:
-                            best_score = infos[i]["episode_score"]
+                        if best_score < score:
+                            best_score = score
                             episode_videos = videos[i].copy()
             current_step += num_envs
 
