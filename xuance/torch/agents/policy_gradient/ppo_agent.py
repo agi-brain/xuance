@@ -146,7 +146,6 @@ class PPO_Agent(OnPolicyAgent):
 
                 self.ret_rms.update(self.returns[final_indices])
                 self.returns[final_indices] = 0.0
-                self.current_episode[final_indices] += 1
 
                 if self.compute_final_obs:
                     timeout_mask = ~terminated[final_indices]
@@ -154,6 +153,10 @@ class PPO_Agent(OnPolicyAgent):
                     if len(timeout_indices) > 0:
                         timeout_obs = infos["final_obs"][timeout_mask]
                         final_values[timeout_indices] = self.get_terminated_values(timeout_obs)
+
+                if self.train_envs.data_backend == "torch":
+                    final_indices = final_indices.cpu().numpy()
+                    self.current_episode[final_indices] += 1
 
                 episode_info = {
                     f"Episode-Steps/rank_{self.rank}": infos["episode_steps"][final_indices].mean(),

@@ -3,6 +3,8 @@ import numpy as np
 import gymnasium as gym
 from contextlib import ExitStack
 
+import torch
+
 from xuance.environment.vector_envs.native.native_vec_env import NativeVecEnv
 
 try:
@@ -46,40 +48,34 @@ class IsaacLabEnv(NativeVecEnv):
         self.device = config.device
 
     def reset(self):
-        obs, info = self.env.reset()
+        obs, raw_info = self.env.reset()
         self.buf_obs = obs["policy"]
-        self.buf_info = info
+        info = raw_info.copy()
 
         self._episode_step = np.zeros([self.num_envs])
         self._episode_score = 0
-        info["episode_step"] = self._episode_step
-        info["episode_score"] = self._episode_score
+        info["episode_steps"] = self._episode_step
+        info["episode_rewards"] = self._episode_score
 
-        return self.buf_obs, self.buf_info
+        return obs["policy"], info
 
     def step(self, actions):
 
-        obs, rewards, terminated, truncated, info = self.env.step(self.actions)
+        obs, rewards, terminated, truncated, raw_info = self.env.step(actions)
+        self.buf_obs = obs["policy"]
+        info = raw_info.copy()
 
         self._episode_step += 1
         self._episode_score += rewards
-
-        self.buf_obs = obs["policy"]
-        self.buf_rewards = rewards
-        self.buf_terminated = terminated
-        self.buf_truncated = truncated
-        self.buf_info = info
+        info["episode_steps"] = self._episode_step
+        info["episode_rewards"] = self._episode_score
 
         done = terminated | truncated
-        if done.any():
-            self.buf_info["reset_obs"] = info["final_obs"]["policy"]
-            self._episode_step
+        if "final_obs" in info:
+            info["final_indices"] = torch.where(done)[0]
+            info["final_obs"] = info["final_obs"]["policy"][info["final_indices"]]
 
-        return (self.buf_obs.clone(),
-                self.buf_rewards.clone(),
-                self.buf_terminated.clone(),
-                self.buf_truncated.clone(),
-                self.buf_info.copy())
+        return obs["policy"], rewards, terminated, truncated, info
 
     def close_extras(self):
         self.closed = True

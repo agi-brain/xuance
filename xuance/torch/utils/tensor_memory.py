@@ -4,7 +4,6 @@ from abc import ABC, abstractmethod
 from typing import Optional, Union
 from torch.types import _dtype
 from xuance.torch import Tensor
-from xuance.common.common_tools import discount_cumsum
 from xuance.environment.utils import space2shape
 
 
@@ -142,13 +141,18 @@ class TensorBuffer(ABC):
         self.terminals: Optional[Tensor] = None
         self.returns: Optional[Tensor] = None
         self.values: Optional[Tensor] = None
-        self.num_envs = num_envs
+        self.n_envs = num_envs
         self.buffer_size = buffer_size
-        self.n_size = self.buffer_size // self.num_envs
+        self.n_size = self.buffer_size // self.n_envs
         self.advantages: Optional[Tensor] = None
         self.ptr = 0  # last data pointer
         self.size = 0  # current buffer size per environment.
         self.device = device
+        self.clear()
+        self.allocate_memory()
+
+    def clear(self):
+        self.ptr, self.size = 0, 0
 
     @property
     def full(self):
@@ -157,7 +161,7 @@ class TensorBuffer(ABC):
     @property
     def sample_count(self) -> int:
         """Total number of transitions currently stored in the tensor buffer."""
-        return int(self.size * self.num_envs)
+        return int(self.size * self.n_envs)
 
     def can_sample(self, min_size: Optional[int] = None) -> bool:
         """Return whether the tensor buffer contains enough transitions to sample a batch."""
@@ -165,11 +169,11 @@ class TensorBuffer(ABC):
         return self.size > 0 and self.sample_count >= threshold
 
     @abstractmethod
-    def store(self, *args):
+    def allocate_memory(self, *args, **kwargs):
         raise NotImplementedError
 
     @abstractmethod
-    def clear(self, *args):
+    def store(self, *args):
         raise NotImplementedError
 
     @abstractmethod
@@ -211,7 +215,7 @@ class TensorOnPolicyBuffer(TensorBuffer):
         self.buffer_size = horizon_size * n_envs
         super(TensorOnPolicyBuffer, self).__init__(observation_space, action_space, auxiliary_shape, n_envs,
                                                    self.buffer_size, device)
-        self.n_envs, self.horizon_size = n_envs, horizon_size
+        self.horizon_size = horizon_size
         self.n_size = self.horizon_size
         self.use_gae, self.use_advnorm = use_gae, use_advnorm
         self.gamma, self.gae_lam = gamma, gae_lam
@@ -222,8 +226,7 @@ class TensorOnPolicyBuffer(TensorBuffer):
     def full(self):
         return self.size >= self.n_size
 
-    def clear(self):
-        self.ptr, self.size = 0, 0
+    def allocate_memory(self):
         self.observations = create_tensor_memory(space2shape(self.observation_space), self.n_envs, self.n_size,
                                                  device=self.device)
         self.actions = create_tensor_memory(space2shape(self.action_space), self.n_envs, self.n_size,
@@ -231,45 +234,51 @@ class TensorOnPolicyBuffer(TensorBuffer):
         self.rewards = create_tensor_memory((), self.n_envs, self.n_size, device=self.device)
         self.returns = create_tensor_memory((), self.n_envs, self.n_size, device=self.device)
         self.values = create_tensor_memory((), self.n_envs, self.n_size, device=self.device)
-        self.terminals = create_tensor_memory((), self.n_envs, self.n_size, device=self.device)
+        self.dones = create_tensor_memory((), self.n_envs, self.n_size, dtype=torch.bool, device=self.device)
+        self.final_values = create_tensor_memory((), self.n_envs, self.n_size, device=self.device)
         self.advantages = create_tensor_memory((), self.n_envs, self.n_size, device=self.device)
         self.auxiliary_infos = create_tensor_memory(self.auxiliary_shape, self.n_envs, self.n_size, device=self.device)
 
-    def store(self, obs, acts, rews, value, terminals, aux_info=None):
+    def store(self, obs, acts, rews, value, dones, final_values, aux_info=None):
         store_tensor_element(obs, self.observations, self.ptr)
         store_tensor_element(acts, self.actions, self.ptr)
         store_tensor_element(rews, self.rewards, self.ptr)
         store_tensor_element(value, self.values, self.ptr)
-        store_tensor_element(terminals, self.terminals, self.ptr)
+        store_tensor_element(dones, self.dones, self.ptr)
+        store_tensor_element(final_values, self.final_values, self.ptr)
         store_tensor_element(aux_info, self.auxiliary_infos, self.ptr)
         self.ptr = (self.ptr + 1) % self.n_size
         self.size = min(self.size + 1, self.n_size)
 
-    def finish_path(self, val, i):
-        val = torch.as_tensor([val], device=self.device)
-        if self.full:
-            path_slice = range(self.start_ids[i], self.n_size)
-        else:
-            path_slice = range(self.start_ids[i], self.ptr)
-        vs = torch.cat([self.values[i, path_slice], val], axis=0)
-        if self.use_gae:  # use gae
-            rewards = self.rewards[i, path_slice]
-            advantages = torch.zeros_like(rewards)
-            dones = self.terminals[i, path_slice]
-            last_gae_lam = 0
-            step_nums = len(path_slice)
-            for t in reversed(range(step_nums)):
-                delta = rewards[t] + (1 - dones[t]) * self.gamma * vs[t + 1] - vs[t]
-                advantages[t] = last_gae_lam = delta + (1 - dones[t]) * self.gamma * self.gae_lam * last_gae_lam
-            returns = advantages + vs[:-1]
-        else:
-            rewards = torch.cat(self.rewards[i, path_slice], val, axis=0)
-            returns = discount_cumsum(rewards, self.gamma)[:-1]
-            advantages = rewards[:-1] + self.gamma * vs[1:] - vs[:-1]
+    def finish_rollout(self, last_values: Tensor):
+        """
+        Compute advantages and returns for all environments.
 
-        self.returns[i, path_slice] = returns
-        self.advantages[i, path_slice] = advantages
-        self.start_ids[i] = self.ptr
+        last_values: [n_envs]
+        """
+        assert self.full
+
+        next_values = torch.concatenate([self.values[:, 1:], last_values[:, None]], dim=1)  # [N, T]
+
+        # Normal transitions: V(s_{t+1})
+        # Terminated transitions: 0
+        # Truncated transitions: V(s_{t+1})
+        bootstrap_values = torch.where(self.dones, self.final_values, next_values)
+
+        # Compute TD errors in parallel.
+        deltas = self.rewards + self.gamma * bootstrap_values - self.values
+
+        if self.use_gae:
+            gae = torch.zeros_like(last_values)
+
+            # Only loop over the temporal dimension.
+            for t in reversed(range(self.horizon_size)):
+                gae = deltas[:, t] + self.gamma * self.gae_lam * torch.where(self.dones[:, t], 0.0, gae)
+                self.advantages[:, t] = gae
+        else:
+            self.advantages[:] = deltas
+
+        self.returns[:] = self.advantages + self.values
 
     def sample(self, indexes):
         assert self.full, "Not enough transitions for on-policy buffer to random sample"
@@ -336,12 +345,11 @@ class TensorOffPolicyBuffer(TensorBuffer):
                  device: torch.device = torch.device("cpu")):
         super(TensorOffPolicyBuffer, self).__init__(observation_space, action_space, auxiliary_shape, n_envs,
                                                     buffer_size, device)
-        self.n_envs, self.batch_size = n_envs, batch_size
+        self.batch_size = batch_size
         assert buffer_size % self.n_envs == 0, "buffer_size must be divisible by the number of envs (parallels)"
         self.n_size = buffer_size // self.n_envs
-        self.clear()
 
-    def clear(self):
+    def allocate_memory(self):
         self.observations = create_tensor_memory(space2shape(self.observation_space), self.n_envs, self.n_size,
                                                  device=self.device)
         self.next_observations = create_tensor_memory(space2shape(self.observation_space), self.n_envs, self.n_size,
@@ -352,12 +360,18 @@ class TensorOffPolicyBuffer(TensorBuffer):
         self.rewards = create_tensor_memory((), self.n_envs, self.n_size, device=self.device)
         self.terminals = create_tensor_memory((), self.n_envs, self.n_size, device=self.device)
 
-    def store(self, obs, acts, rews, terminals, next_obs):
-        store_tensor_element(obs, self.observations, self.ptr)
-        store_tensor_element(acts, self.actions, self.ptr)
-        store_tensor_element(rews, self.rewards, self.ptr)
+    def store(self, observations, actions, rewards, terminals, next_obs,
+              final_indices=None, final_obs=None):
+        store_tensor_element(observations, self.observations, self.ptr)
+        store_tensor_element(actions, self.actions, self.ptr)
+        store_tensor_element(rewards, self.rewards, self.ptr)
         store_tensor_element(terminals, self.terminals, self.ptr)
         store_tensor_element(next_obs, self.next_observations, self.ptr)
+
+        # Restore pre-reset observations for completed episodes.
+        if final_indices is not None:
+            self.next_observations[final_indices, self.ptr] = final_obs
+
         self.ptr = (self.ptr + 1) % self.n_size
         self.size = min(self.size + 1, self.n_size)
 

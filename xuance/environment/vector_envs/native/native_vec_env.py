@@ -61,12 +61,11 @@ class NativeVecEnv(VecEnv):
             self.actions = [actions]
         self.waiting = True
 
-    @abstractmethod
-    def reset(self):
+    def step_wait(self):
         raise NotImplementedError
 
     @abstractmethod
-    def step_wait(self):
+    def reset(self):
         raise NotImplementedError
 
     @abstractmethod
