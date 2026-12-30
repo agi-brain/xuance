@@ -3,6 +3,9 @@
 from argparse import Namespace
 from copy import deepcopy
 import importlib.util
+import math
+import numpy as np
+import torch
 from xuance import get_runner
 import unittest
 
@@ -115,6 +118,37 @@ class TestPolicyBaseAlgo(unittest.TestCase):
         runner = get_runner(algo="sac", env=env_name, env_id="Acrobot-v1", parser_args=args)
         self.assertTrue(runner.config.use_automatic_entropy_tuning)
         runner.run(mode=run_mode, running_steps=running_steps, eval_interval=eval_interval)
+
+    def test_sac_discrete_alpha_follows_entropy(self):
+        runner = get_runner(algo="sac", env=env_name, env_id="Acrobot-v1", parser_args=args)
+        agent = runner.agent
+        learner = agent.learner
+        n_actions = agent.action_space.n
+        self.assertGreater(learner.target_entropy, 0.0)
+        self.assertLess(learner.target_entropy, math.log(n_actions))
+
+        batch_size = 8
+        obs = np.zeros((batch_size,) + agent.observation_space.shape, dtype=np.float32)
+        samples = dict(obs=obs, obs_next=obs,
+                       actions=np.zeros(batch_size, dtype=np.int64),
+                       rewards=np.zeros(batch_size, dtype=np.float32),
+                       terminals=np.zeros(batch_size, dtype=np.float32))
+        output_layer = [m for m in agent.model.actor.actor_head.modules() if isinstance(m, torch.nn.Linear)][-1]
+
+        def alpha_change(first_logit):
+            with torch.no_grad():
+                output_layer.weight.zero_()
+                output_layer.bias.zero_()
+                output_layer.bias[0] = first_logit
+            alpha_before = learner.alpha.item()
+            learner.update(**samples)
+            return learner.alpha.item() - alpha_before
+
+        # Alpha rises for a nearly deterministic policy and falls for a uniform one.
+        self.assertGreater(alpha_change(first_logit=10.0), 0.0)
+        # A fresh optimizer state keeps Adam's momentum from the first step out of the second one.
+        learner.alpha_optimizer = torch.optim.Adam([learner.log_alpha], lr=1e-3)
+        self.assertLess(alpha_change(first_logit=0.0), 0.0)
 
     """TD3"""
     def test_td3(self):
