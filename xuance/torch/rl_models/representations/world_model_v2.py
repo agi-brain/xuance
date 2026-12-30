@@ -44,7 +44,7 @@ class CNNEncoder(nn.Module):
         channels_multiplier (int): the multiplier for the output channels. Given the 4 stages, the 4 output channels
             will be [1, 2, 4, 8] * `channels_multiplier`.
         layer_norm (bool, optional): whether to apply the layer normalization.
-            Defaults to True.
+            Defaults to False.
         activation (ModuleType, optional): the activation function.
             Defaults to nn.ELU.
     """
@@ -98,7 +98,7 @@ class CNNDecoder(nn.Module):
         activation (nn.Module, optional): the activation function.
             Defaults to nn.ELU.
         layer_norm (bool, optional): whether to apply the layer normalization.
-            Defaults to True.
+            Defaults to False.
     """
 
     def __init__(
@@ -159,7 +159,7 @@ class MLPEncoder(nn.Module):
         dense_units (int, optional): the dimension of every mlp.
             Defaults to 512.
         layer_norm (bool, optional): whether to apply the layer normalization.
-            Defaults to True.
+            Defaults to False.
         activation (ModuleType, optional): the activation function after every layer.
             Defaults to nn.ELU.
     """
@@ -205,7 +205,7 @@ class MLPDecoder(nn.Module):
         dense_units (int, optional): the dimension of every mlp.
             Defaults to 512.
         layer_norm (bool, optional): whether to apply the layer normalization.
-            Defaults to True.
+            Defaults to False.
         activation (ModuleType, optional): the activation function after every layer.
             Defaults to nn.ELU.
     """
@@ -250,8 +250,8 @@ class RecurrentModel(nn.Module):
         dense_units (int): the number of dense units.
         activation (nn.Module): the activation function.
             Default to ELU.
-        layer_norm (bool): whether to use the LayerNorm inside the GRU.
-            Defaults to True.
+        layer_norm (bool): whether to apply layer normalization in the MLP before the GRU.
+            Defaults to False.
     """
 
     def __init__(
