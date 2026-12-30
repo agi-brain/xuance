@@ -85,6 +85,5 @@ class TQC_Agent(OffPolicyAgent):
         Returns:
             ActionOutput containing environment actions.
         """
-        actions_output = self.model(observations, deterministic=bool(test_mode)).actions
-        actions = actions_output if self.is_tensor_memory else actions_output.cpu().numpy()
+        actions = self.model(observations, deterministic=bool(test_mode)).actions
         return ActionOutput(env_actions=actions)

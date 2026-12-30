@@ -110,6 +110,12 @@ class TestPolicyBaseAlgo(unittest.TestCase):
         runner = get_runner(algo="sac", env=env_name, env_id=env_id_discrete, parser_args=args)
         runner.run(mode=run_mode, running_steps=running_steps, eval_interval=eval_interval)
 
+    def test_sac_discrete_automatic_entropy_tuning(self):
+        # The Acrobot-v1 config enables automatic entropy tuning, the CartPole-v1 one does not.
+        runner = get_runner(algo="sac", env=env_name, env_id="Acrobot-v1", parser_args=args)
+        self.assertTrue(runner.config.use_automatic_entropy_tuning)
+        runner.run(mode=run_mode, running_steps=running_steps, eval_interval=eval_interval)
+
     """TD3"""
     def test_td3(self):
         runner = get_runner(algo="td3", env=env_name, env_id=env_id_continuous, parser_args=args)

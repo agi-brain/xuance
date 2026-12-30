@@ -153,8 +153,8 @@ class TestTQCUnit(unittest.TestCase):
                 obs_np = np.zeros((2, 4), dtype=np.float32)
                 a1 = agent.get_actions(obs_np, test_mode=True).env_actions
                 a2 = agent.get_actions(obs_np, test_mode=True).env_actions
-                self.assertTrue(np.allclose(a1, a2))
-                self.assertTrue(np.all(np.abs(a1) <= 1.0))
+                self.assertTrue(torch.allclose(a1, a2))
+                self.assertTrue(torch.all(torch.abs(a1) <= 1.0))
 
                 # Verify update step updates actor, critic, target_critic, and log_alpha cleanly.
                 samples = _make_fake_samples(obs_dim=4, act_dim=2, batch_size=16)
