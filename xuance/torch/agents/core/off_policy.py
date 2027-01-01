@@ -341,9 +341,9 @@ class OffPolicyAgent(Agent):
             final_indices = infos.get("final_indices")
 
             if final_indices is not None:
-                scores.extend(infos["episode_rewards"])
                 current_episode += len(final_indices)
                 for i, r in enumerate(infos["episode_rewards"][final_indices]):
+                    scores.append(float(r))
                     best_score = max(best_score, r)
                     episode_videos = videos[final_indices[i]]
 
