@@ -207,7 +207,8 @@ class MyCustomLearner(Learner):
         self.custom_coef = 1.0
 
     def get_extra_state(self) -> dict:
-        # Keep values as Python primitives or PyTorch tensors so save_model(weights_only=True) stays compatible
+        # Learner.load_model calls torch.load with weights_only=True.
+        # Use Python primitives or PyTorch tensors here.
         return {"custom_coef": float(self.custom_coef)}
 
     def load_extra_state(self, state: dict) -> None:
@@ -216,6 +217,7 @@ class MyCustomLearner(Learner):
 
 
 class MyCustomAgent(OffPolicyAgent):
+    # Initialize self.my_schedule in your agent before saving a checkpoint.
     def _get_agent_state(self) -> dict:
         state = super()._get_agent_state()
         state["my_schedule"] = float(self.my_schedule)
@@ -250,7 +252,10 @@ extra = agent.load_checkpoint(
     load_rng=True,
     load_buffer=None,  # None = restore sibling buffer if recorded
 )
+assert extra["custom_epoch"] == 5
 ```
+
+`load_checkpoint` returns the metadata passed to `save_checkpoint(extra_state=...)`. With the custom classes from Section 5.2, read the restored coefficient from `agent.learner.custom_coef` and the schedule from `agent.my_schedule`.
 
 ### Method Signatures
 
