@@ -353,8 +353,9 @@ class OffPolicyMARLAgents(MARLAgents):
                                                 train_steps=train_steps, train_info=train_info)
             return train_info
 
-        obs_list = self.train_envs.buf_obs
-        avail_actions = self.train_envs.buf_avail_actions if self.use_actions_mask else None
+        # DummyVec replaces list entries in step() before we store the current transition.
+        obs_list = self.train_envs.buf_obs.copy()
+        avail_actions = self.train_envs.buf_avail_actions.copy() if self.use_actions_mask else None
         state = self.train_envs.buf_state.copy() if self.use_global_state else None
         for _ in tqdm(range(train_steps)):
             policy_out = self.get_actions(obs_list=obs_list, avail_actions_list=avail_actions, test_mode=False)
@@ -392,7 +393,7 @@ class OffPolicyMARLAgents(MARLAgents):
                     obs_list[i] = info[i]["reset_obs"]
                     self.train_envs.buf_obs[i] = info[i]["reset_obs"]
                     if self.use_global_state:
-                        state = info[i]["reset_state"]
+                        state[i] = info[i]["reset_state"]
                         self.train_envs.buf_state[i] = info[i]["reset_state"]
                     if self.use_actions_mask:
                         avail_actions[i] = info[i]["reset_avail_actions"]
@@ -453,7 +454,7 @@ class OffPolicyMARLAgents(MARLAgents):
         _current_episode, _current_step, scores, best_score = 0, 0, [], -np.inf
         obs_list, info = envs.reset()
         state = envs.buf_state.copy() if self.use_global_state else None
-        avail_actions = envs.buf_avail_actions if self.use_actions_mask else None
+        avail_actions = envs.buf_avail_actions.copy() if self.use_actions_mask else None
         if test_mode:
             if self.config.render_mode == "rgb_array" and self.render:
                 images = envs.render(self.config.render_mode)
@@ -473,7 +474,7 @@ class OffPolicyMARLAgents(MARLAgents):
             rnn_states = policy_out.rnn_states
             next_obs_list, rewards_list, terminated_list, truncated, info = envs.step(actions_list)
             next_state = envs.buf_state.copy() if self.use_global_state else None
-            next_avail_actions = envs.buf_avail_actions if self.use_actions_mask else None
+            next_avail_actions = envs.buf_avail_actions.copy() if self.use_actions_mask else None
             if test_mode:
                 if self.config.render_mode == "rgb_array" and self.render:
                     images = envs.render(self.config.render_mode)
@@ -504,7 +505,7 @@ class OffPolicyMARLAgents(MARLAgents):
                     obs_list[i] = info[i]["reset_obs"]
                     envs.buf_obs[i] = info[i]["reset_obs"]
                     if self.use_global_state:
-                        state = info[i]["reset_state"]
+                        state[i] = info[i]["reset_state"]
                         envs.buf_state[i] = info[i]["reset_state"]
                     if self.use_actions_mask:
                         avail_actions[i] = info[i]["reset_avail_actions"]
