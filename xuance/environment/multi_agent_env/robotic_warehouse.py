@@ -18,11 +18,12 @@ class RoboticWarehouseEnv(RawMultiAgentEnv):
         self.num_agents = len(self.env.action_space)  # the number of agents
         self.agents = [f'agent_{i}' for i in range(self.num_agents)]
         self.seed = config.env_seed  # random seed
-        self.env.reset(seed=self.seed)
+        obs, _ = self.env.reset(seed=self.seed)
+        self._obs = {k: obs[i] for i, k in enumerate(self.agents)}  # the latest observations, used by state()
 
         self.observation_space = {k: self.env.observation_space[i] for i, k in enumerate(self.agents)}
         self.action_space = {k: self.env.action_space[i] for i, k in enumerate(self.agents)}
-        self.dim_state = sum([self.observation_space[k].shape[-1] for k in self.agents])
+        self.dim_state = sum([int(np.prod(self.observation_space[k].shape)) for k in self.agents])
         self.state_space = Box(-np.inf, np.inf, shape=[self.dim_state, ], dtype=np.float32)
 
         self.max_episode_steps = config.max_episode_steps
@@ -41,6 +42,7 @@ class RoboticWarehouseEnv(RawMultiAgentEnv):
         obs, info = self.env.reset()
         obs = np.array(obs)
         obs_dict = {k: obs[i] for i, k in enumerate(self.agents)}
+        self._obs = obs_dict
         info = {}
         self._episode_step = 0
         return obs_dict, info
@@ -50,6 +52,7 @@ class RoboticWarehouseEnv(RawMultiAgentEnv):
         actions_list = [actions[k] for k in self.agents]
         observation, reward, terminated, truncated, info = self.env.step(actions_list)
         obs_dict = {k: observation[i] for i, k in enumerate(self.agents)}
+        self._obs = obs_dict
         reward_dict = {k: reward[i] for i, k in enumerate(self.agents)}
         terminated_dict = {k: terminated for k in self.agents}
         self._episode_step += 1  # initialize the current step
@@ -57,5 +60,5 @@ class RoboticWarehouseEnv(RawMultiAgentEnv):
         return obs_dict, reward_dict, terminated_dict, truncated, info
 
     def state(self):
-        """Get the global state of the environment in current step."""
-        return self.state_space.sample()
+        """Get the global state in current step, i.e., the observations of all agents joined into one vector."""
+        return np.concatenate([self._obs[k].reshape(-1) for k in self.agents])
