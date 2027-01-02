@@ -706,28 +706,25 @@ class PerOffPolicyBuffer(Buffer):
                  alpha: float = 0.6):
         super(PerOffPolicyBuffer, self).__init__(observation_space, action_space, auxiliary_shape, n_envs, buffer_size)
         self.batch_size = batch_size
-        assert buffer_size % self.n_envs == 0, "buffer_size must be divisible by the number of envs (parallels)"
-        self.n_size = buffer_size // self.n_envs
+        self._alpha = alpha
+
+    def allocate_memory(self):
         self.observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
         self.next_observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
         self.actions = create_memory(space2shape(self.action_space), self.n_envs, self.n_size)
         self.rewards = create_memory((), self.n_envs, self.n_size)
         self.terminals = create_memory((), self.n_envs, self.n_size)
 
-        self._alpha = alpha
-
-        # set segment tree size
+    def clear(self):
+        # Buffer.__init__ calls clear before allocating transition storage.
+        # On subsequent resets, only the valid prefix and priorities change.
+        super().clear()
         it_capacity = 1
         while it_capacity < self.n_size:
             it_capacity *= 2
-
-        # init segment tree
-        self._it_sum = []
-        self._it_min = []
-        for _ in range(n_envs):
-            self._it_sum.append(SumSegmentTree(it_capacity))
-            self._it_min.append(MinSegmentTree(it_capacity))
-        self._max_priority = np.ones((n_envs))
+        self._it_sum = [SumSegmentTree(it_capacity) for _ in range(self.n_envs)]
+        self._it_min = [MinSegmentTree(it_capacity) for _ in range(self.n_envs)]
+        self._max_priority = np.ones(self.n_envs)
 
     def _sample_proportional(self, env_idx, batch_size):
         res = []
@@ -739,15 +736,6 @@ class PerOffPolicyBuffer(Buffer):
             # A draw in the last stratum can round up to p_total.
             res.append(min(int(idx), self.size - 1))
         return res
-
-    def clear(self):
-        self.observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
-        self.next_observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
-        self.actions = create_memory(space2shape(self.action_space), self.n_envs, self.n_size)
-        self.rewards = create_memory((), self.n_envs, self.n_size)
-        self.terminals = create_memory((), self.n_envs, self.n_size)
-        self._it_sum = []
-        self._it_min = []
 
     def store(self, obs, acts, rews, terminals, next_obs):
         store_element(obs, self.observations, self.ptr)
@@ -842,17 +830,7 @@ class PerOffPolicyBuffer(Buffer):
         if saved_size < 0 or saved_size > self.n_size:
             raise ValueError(f"PER buffer size {saved_size} exceeds capacity n_size={self.n_size}.")
 
-        self.observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
-        self.next_observations = create_memory(space2shape(self.observation_space), self.n_envs, self.n_size)
-        self.actions = create_memory(space2shape(self.action_space), self.n_envs, self.n_size)
-        self.rewards = create_memory((), self.n_envs, self.n_size)
-        self.terminals = create_memory((), self.n_envs, self.n_size)
-
-        it_capacity = 1
-        while it_capacity < self.n_size:
-            it_capacity *= 2
-        self._it_sum = [SumSegmentTree(it_capacity) for _ in range(self.n_envs)]
-        self._it_min = [MinSegmentTree(it_capacity) for _ in range(self.n_envs)]
+        self.clear()
 
         self._alpha = float(state.get("_alpha", self._alpha))
         self._max_priority = np.array(state.get("_max_priority", np.ones((self.n_envs,))), copy=True)
