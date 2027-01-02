@@ -113,6 +113,14 @@ trpo_learner
     :undoc-members:
     :show-inheritance:
 
+grpo_learner
+-----------------------------
+
+.. automodule:: xuance.torch.learners.policy_gradient.grpo_learner
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 tqc_learner
 -----------------------------
 

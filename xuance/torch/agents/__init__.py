@@ -11,6 +11,7 @@ from .policy_gradient import (
     PPG_Agent,
     NPG_Agent,
     TRPO_Agent,
+    GRPO_Agent,
     # off-policy
     DDPG_Agent,
     TD3_Agent,
@@ -99,6 +100,7 @@ REGISTRY_Agents = {
     "DRQN": DRQN_Agent,
     "NPG": NPG_Agent,
     "TRPO": TRPO_Agent,
+    "GRPO": GRPO_Agent,
 
     "DreamerV2": DreamerV2Agent,
     "DreamerV3": DreamerV3Agent,
@@ -173,6 +175,7 @@ __all__ = [
     "RainbowDQN_Agent",
     "NPG_Agent",
     "TRPO_Agent",
+    "GRPO_Agent",
 
     "DreamerV2Agent",
     "DreamerV3Agent",

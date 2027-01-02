@@ -1,0 +1,54 @@
+agent: "GRPO"
+env_name: "MuJoCo"
+env_id: null  # Use the requested MuJoCo task.
+env_seed: 1
+vectorize: "DummyVecEnv"
+representation: "Basic_MLP"
+policy: "Gaussian_Actor"
+learner: "GRPO_Learner"
+runner: "DRL"
+render: False
+
+representation_hidden_size: [64]
+actor_hidden_size: [64]
+activation: "tanh"
+activation_action: "tanh"
+
+seed: 1
+parallels: 8
+running_steps: 1000000
+horizon_size: 512
+n_epochs: 6
+n_minibatch: 4
+learning_rate: 0.0003
+
+group_size: 8
+return_mode: "rtg"
+std_normalize: True
+adv_eps: 1.0e-8
+zero_std_tol: 1.0e-8
+adv_clip: null
+mask_incomplete_episodes: False
+clip_range: 0.2
+clip_range_high: null
+kl_beta: 0.01
+ref_update_interval: 0
+target_kl: null
+ent_coef: 0.001
+gamma: 0.99
+
+use_gae: False
+gae_lambda: 0.95  # Required by OnPolicyAgent, unused by GRPO.
+use_advnorm: False
+use_grad_clip: True
+grad_clip_norm: 0.5
+use_actions_mask: False
+use_obsnorm: True
+use_rewnorm: False
+obsnorm_range: 5
+rewnorm_range: 5
+
+eval_interval: 25000
+test_episode: 5
+log_dir: "logs/grpo/"
+model_dir: "models/grpo/"

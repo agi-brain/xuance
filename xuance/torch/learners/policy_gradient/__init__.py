@@ -12,4 +12,5 @@ from .sacdis_learner import SACDIS_Learner
 from .td3_learner import TD3_Learner
 from .npg_learner import NPG_Learner
 from .trpo_learner import TRPO_Learner
+from .grpo_learner import GRPO_Learner
 from .tqc_learner import TQC_Learner

@@ -1,0 +1,55 @@
+agent: "GRPO"
+env_name: "Classic Control"
+env_id: "Pendulum-v1"
+env_seed: 1
+vectorize: "DummyVecEnv"
+representation: "Basic_MLP"
+policy: "Gaussian_Actor"
+learner: "GRPO_Learner"
+runner: "DRL"
+render: False
+
+representation_hidden_size: [64]
+actor_hidden_size: [64]
+activation: "relu"
+activation_action: null  # A linear mean can use the full [-2, 2] torque range.
+initial_log_std: 0.0
+
+seed: 1
+parallels: 8
+running_steps: 300000
+horizon_size: 200
+n_epochs: 6
+n_minibatch: 4
+learning_rate: 0.001
+
+group_size: 8
+return_mode: "rtg"
+std_normalize: True
+adv_eps: 1.0e-8
+zero_std_tol: 1.0e-8
+adv_clip: null
+mask_incomplete_episodes: False
+clip_range: 0.2
+clip_range_high: null
+kl_beta: 0.01
+ref_update_interval: 24  # Refresh once per full rollout (6 epochs x 4 minibatches).
+target_kl: null
+ent_coef: 0.005
+gamma: 0.98
+
+use_gae: False
+gae_lambda: 0.95  # Required by OnPolicyAgent, unused by GRPO.
+use_advnorm: False
+use_grad_clip: True
+grad_clip_norm: 0.5
+use_actions_mask: False
+use_obsnorm: True
+use_rewnorm: False
+obsnorm_range: 5
+rewnorm_range: 5
+
+eval_interval: 10000
+test_episode: 5
+log_dir: "logs/grpo/"
+model_dir: "models/grpo/"
