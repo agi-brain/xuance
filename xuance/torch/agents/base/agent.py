@@ -132,6 +132,7 @@ class Agent(ABC):
         # Training settings.
         self.config = config
         self.use_rnn = getattr(config, "use_rnn", False)
+        self.rnn_states = None
         self.use_actions_mask = getattr(config, "use_actions_mask", False)
         self.is_tensor_memory = getattr(self.config, "use_tensor_memory", False)
         self.compute_final_obs = getattr(config, "compute_final_obs", True)

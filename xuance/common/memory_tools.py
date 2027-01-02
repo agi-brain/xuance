@@ -485,7 +485,7 @@ class DummyOffPolicyBuffer(Buffer):
 
 class RecurrentOffPolicyBuffer(Buffer):
     """
-    Replay buffer for DRQN-based algorithms.
+    Replay buffer for recurrent off-policy algorithms.
 
     Args:
         observation_space: the observation space of the environment.
@@ -507,66 +507,141 @@ class RecurrentOffPolicyBuffer(Buffer):
                  batch_size: int,
                  episode_length: int,
                  lookup_length: int):
-        super(RecurrentOffPolicyBuffer, self).__init__(observation_space, action_space, auxiliary_shape,
-                                                       n_envs, buffer_size)
-        self.episode_length, self.batch_size = episode_length, batch_size
-        assert buffer_size % self.n_envs == 0, "buffer_size must be divisible by the number of envs (parallels)"
-        self.n_size = self.buffer_size // self.n_envs
+        self.batch_size = batch_size
+        self.episode_length = episode_length
         self.lookup_length = lookup_length
-        self.memory = deque(maxlen=self.n_size)
 
-    @property
-    def full(self):
-        return self.size >= self.n_size
+        if self.lookup_length < 1 or batch_size < 1:
+            raise ValueError("lookup_length and batch_size must be positive.")
+
+        super(RecurrentOffPolicyBuffer, self).__init__(
+            observation_space, action_space, auxiliary_shape, n_envs, buffer_size
+        )
+
+        if self.n_size < batch_size:
+            raise ValueError("Episode capacity must be at least batch_size.")
+
+    def allocate_memory(self, *args):
+        self.memory = deque(maxlen=self.n_size)
+        self.env_ids = np.arange(self.n_envs)
+        self.steps = np.zeros(self.n_envs, dtype=np.int64)
+
+        self.pending = {}
+
+    def clear(self):
+        """Clear completed and unfinished episodes."""
+        super().clear()
+
+        if hasattr(self, "memory"):
+            self.memory.clear()
+            self.steps.fill(0)
 
     @property
     def sample_count(self) -> int:
-        return int(self.size)
+        return len(self.memory)
 
-    def can_sample(self, min_size: Optional[int] = None) -> bool:
-        threshold = max(1, int(min_size if min_size is not None else self.batch_size))
-        return self.size >= threshold
+    def _reserve(self, observations):
+        """Dynamically expand temporary episode storage."""
+        required = int(self.steps.max()) + 1
 
-    def clear(self, *args):
-        self.memory = deque(maxlen=self.n_size)
+        if self.pending and required <= self.pending["action"].shape[1]:
+            return
 
-    def store(self, episode):
+        capacity = max(self.lookup_length, 2 * (required - 1))
+
+        n = self.n_envs
+        obs_shape = observations.shape[1:]
+
+        arrays = {
+            "obs": np.empty((n, capacity + 1, *obs_shape), dtype=observations.dtype),
+            "action": np.empty((n, capacity), dtype=np.int64),
+            "reward": np.empty((n, capacity), dtype=np.float32),
+            "done": np.empty((n, capacity), dtype=np.bool_),
+        }
+
+        for key, old in self.pending.items():
+            arrays[key][:, :old.shape[1]] = old
+
+        self.pending = arrays
+
+    def _append(self, episode: EpisodeBuffer):
+        """Append a complete episode into replay memory."""
         self.memory.append(episode)
         self.ptr = (self.ptr + 1) % self.n_size
-        self.size = min(self.size + 1, self.n_size)
+        self.size = len(self.memory)
+
+    def store(self, observations, actions, rewards, terminals, next_obs,
+              final_indices=None, final_obs=None):
+        """Store a batch of transitions from vectorized environments."""
+
+        # Compatibility with existing episode-based callers.
+        if isinstance(observations, EpisodeBuffer):
+            self._append(observations)
+            return
+
+        ids = None if final_indices is None else np.asarray(final_indices, dtype=np.int64).reshape(-1)
+
+        if ids is not None and ids.size:
+            if final_obs is None or len(final_obs) != ids.size:
+                raise ValueError("Expected one final observation per finished environment.")
+
+        self._reserve(observations)
+
+        # Store transitions for all environments simultaneously.
+        pos = (self.env_ids, self.steps)
+
+        self.pending["obs"][pos] = observations
+        self.pending["action"][pos] = actions
+        self.pending["reward"][pos] = rewards
+        self.pending["done"][pos] = terminals
+
+        self.steps += 1
+
+        if ids is None or not ids.size:
+            return
+
+        # Store the final observations before autoreset.
+        self.pending["obs"][ids, self.steps[ids]] = final_obs
+
+        # Commit complete episodes.
+        for i in ids:
+            t = self.steps[i]
+
+            episode = EpisodeBuffer()
+
+            episode.obs = self.pending["obs"][i, :t + 1].copy()
+            episode.action = self.pending["action"][i, :t].copy()
+            episode.reward = self.pending["reward"][i, :t].copy()
+            episode.done = self.pending["done"][i, :t].copy()
+
+            self._append(episode)
+
+        # Reset episode pointers.
+        self.steps[ids] = 0
 
     def sample(self):
-        obs_batch, act_batch, rew_batch, terminal_batch = [], [], [], []
-        episode_choices = np.random.choice(self.memory, self.batch_size)
-        length_min = self.episode_length
-        for episode in episode_choices:
-            length_min = min(length_min, len(episode))
+        """Sample continuous sequences from completed episodes."""
 
-        if length_min > self.lookup_length:
-            for episode in episode_choices:
-                start_idx = np.random.randint(0, len(episode) - self.lookup_length + 1)
-                sampled_data = episode.sample(lookup_step=self.lookup_length, idx=start_idx)
-                obs_batch.append(sampled_data["obs"])
-                act_batch.append(sampled_data["acts"])
-                rew_batch.append(sampled_data["rews"])
-                terminal_batch.append(sampled_data["done"])
-        else:
-            for episode in episode_choices:
-                start_idx = np.random.randint(0, len(episode) - length_min + 1)
-                sampled_data = episode.sample(lookup_step=length_min, idx=start_idx)
-                obs_batch.append(sampled_data["obs"])
-                act_batch.append(sampled_data["acts"])
-                rew_batch.append(sampled_data["rews"])
-                terminal_batch.append(sampled_data["done"])
+        if not self.can_sample():
+            raise RuntimeError("Not enough completed episodes.")
 
-        samples_dict = {
-            'obs': np.array(obs_batch),
-            'actions': np.array(act_batch),
-            'rewards': np.array(rew_batch),
-            'terminals': np.array(terminal_batch),
-            'batch_size': self.batch_size,
+        episodes = random.choices(self.memory, k=self.batch_size)
+
+        seq_length = min(self.lookup_length, min(map(len, episodes)))
+
+        starts = [random.randrange(len(ep) - seq_length + 1) for ep in episodes]
+
+        def stack(field, extra=0):
+            return np.stack([getattr(ep, field)[start: start + seq_length + extra]
+                             for ep, start in zip(episodes, starts)])
+
+        return {
+            "obs": stack("obs", extra=1),
+            "actions": stack("action"),
+            "rewards": stack("reward"),
+            "terminals": stack("done"),
+            "batch_size": self.batch_size
         }
-        return samples_dict
 
     def state_dict(self) -> dict:
         """Serialize episode buffer deque and metadata."""

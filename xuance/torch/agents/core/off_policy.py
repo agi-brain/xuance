@@ -172,7 +172,18 @@ class OffPolicyAgent(Agent):
         if not test_mode:
             actions = self.exploration(actions)
 
-        return ActionOutput(env_actions=actions)
+        return ActionOutput(actions=actions)
+
+    def _step_actions(self,
+                      obs,
+                      rnn_states,
+                      *,
+                      test_mode: bool) -> ActionOutput:
+
+        if rnn_states is None:
+            return self.get_actions(obs, test_mode=test_mode)
+
+        return self.get_actions(obs, test_mode=test_mode, rnn_states=rnn_states)
 
     def train_epochs(self, n_epochs=1) -> dict:
         train_info = {}
@@ -213,15 +224,15 @@ class OffPolicyAgent(Agent):
                 instance, and episode-level statistics are logged via callbacks.
         """
         train_info = {}
-        if isinstance(self.train_envs.buf_obs, torch.Tensor):
+        if self.train_envs.data_backend == "torch":
             obs = self.train_envs.buf_obs.clone()
         else:
             obs = deepcopy(self.train_envs.buf_obs)
         for _ in tqdm(range(train_steps)):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
-            policy_out = self.get_actions(obs, test_mode=False)
-            env_actions = policy_out.env_actions
+            policy_out = self._step_actions(obs, self.rnn_states, test_mode=False)
+            env_actions = policy_out.actions
             if self.train_envs.data_backend == "numpy":
                 env_actions = env_actions.cpu().numpy()
             next_obs, rewards, terminated, truncated, infos = self.train_envs.step(env_actions)
@@ -232,7 +243,7 @@ class OffPolicyAgent(Agent):
                                         train_steps=train_steps)
 
             # Actions that will be stored into the replay buffer
-            buffer_actions = policy_out.env_actions if self.is_tensor_memory else env_actions
+            buffer_actions = policy_out.actions if self.is_tensor_memory else env_actions
             self.returns = self.gamma * self.returns + rewards
 
             final_indices = infos.get("final_indices")
@@ -261,6 +272,10 @@ class OffPolicyAgent(Agent):
                 obs, buffer_actions, self._process_reward(rewards), terminated, self._process_observation(next_obs),
                 final_indices=final_indices, final_obs=final_obs
             )
+
+            # Update recurrent states (if self.use_rnn is True)
+            if policy_out.rnn_states is not None:
+                self.rnn_states = policy_out.rnn_states.reset(terminated | truncated)
 
             if self._can_update_policy():
                 update_info = self.train_epochs(n_epochs=self.n_epochs)
@@ -319,14 +334,20 @@ class OffPolicyAgent(Agent):
             for idx, img in enumerate(images):
                 videos[idx].append(img)
 
+        rnn_states = None
         while current_episode < test_episodes:
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
-            policy_out = self.get_actions(obs, test_mode=True)
-            env_actions = policy_out.env_actions
+            policy_out = self._step_actions(obs, rnn_states, test_mode=True)
+            env_actions = policy_out.actions
             if self.train_envs.data_backend == "numpy":
                 env_actions = env_actions.cpu().numpy()
+
             next_obs, rewards, terminals, truncations, infos = test_envs.step(env_actions)
+
+            if policy_out.rnn_states is not None:
+                rnn_states = policy_out.rnn_states.reset(terminals | truncations)
+
             if self.config.render_mode == "rgb_array" and self.render:
                 images = test_envs.render(self.config.render_mode)
                 for idx, img in enumerate(images):

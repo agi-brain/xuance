@@ -1,5 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Any, Optional, Dict
+
+import torch
+
 from xuance.torch import Tensor
 from xuance.torch.utils import AgentGroupedTensor
 from .distributions import Distribution
@@ -9,6 +12,19 @@ from .distributions import Distribution
 class RNN_State:
     hidden_states: Optional[Tensor] | None = None
     cell_states: Optional[Tensor] | None = None
+
+    @torch.no_grad()
+    def reset(self, dones):
+        if self.hidden_states is None:
+            return self
+
+        mask = torch.as_tensor(dones, dtype=torch.bool, device=self.hidden_states.device).reshape(1, -1, 1)
+        self.hidden_states.masked_fill_(mask, 0.0)
+
+        if self.cell_states is not None:
+            self.cell_states.masked_fill_(mask, 0.0)
+
+        return self
 
 
 @dataclass
@@ -70,15 +86,13 @@ class MultiAgentModelOutput:
 
 @dataclass(slots=True)
 class ActionOutput:
-    env_actions: Any
-
-    # Original actions that output by the model
-    policy_actions: Optional[Tensor] = None
+    actions: Tensor
 
     distributions: Optional[Distribution] | None = None
+    log_probs: Optional[Tensor] = None
+    values: Optional[Tensor] = None
 
-    log_probs: Optional[Any] = None
-    values: Optional[Any] = None
+    rnn_states: Optional[RNN_State] = None
 
     # Auxiliary output for special algorithms
     auxiliary: Any = field(default_factory=dict)
