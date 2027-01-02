@@ -2,6 +2,7 @@
 
 from argparse import Namespace
 from copy import deepcopy
+from tempfile import TemporaryDirectory
 import importlib.util
 import math
 import numpy as np
@@ -163,6 +164,23 @@ class TestPolicyBaseAlgo(unittest.TestCase):
     def test_trpo_discrete(self):
         runner = get_runner(algo="trpo", env=env_name, env_id=env_id_discrete, parser_args=args)
         runner.run(mode=run_mode, running_steps=running_steps, eval_interval=eval_interval)
+
+    """GRPO"""
+    def _run_grpo(self, env_id):
+        with TemporaryDirectory() as directory:
+            options = deepcopy(args)
+            options.device = "cpu"
+            options.log_dir = options.model_dir = directory
+            runner = get_runner(algo="grpo", env=env_name, env_id=env_id, parser_args=options)
+            runner.run(mode=run_mode, running_steps=running_steps, eval_interval=eval_interval,
+                       benchmark_result_path=directory)
+            self.assertGreater(runner.agent.learner.iterations, 0)
+
+    def test_grpo_continuous(self):
+        self._run_grpo(env_id_continuous)
+
+    def test_grpo_discrete(self):
+        self._run_grpo(env_id_discrete)
 
     """TQC"""
     def test_tqc(self):

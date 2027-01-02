@@ -105,6 +105,14 @@ trpo_agent
     :undoc-members:
     :show-inheritance:
 
+grpo_agent
+-----------------------------
+
+.. automodule:: xuance.torch.agents.policy_gradient.grpo_agent
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 tqc_agent
 -----------------------------
 
