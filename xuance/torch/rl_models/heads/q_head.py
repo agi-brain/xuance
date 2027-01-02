@@ -177,6 +177,63 @@ class RecurrentQValueHead(Module):
         return rnn_output, q_values
 
 
+class NoisyQValueHead(Module):
+    """Q-value head with factorised Gaussian parameter noise."""
+
+    def __init__(
+            self,
+            feature_dim: int,
+            hidden_size: Sequence[int],
+            n_actions: int,
+            normalizer: Optional[Type[Module]] = None,
+            initializer: Optional[Callable[..., Tensor]] = None,
+            activation: Optional[Type[Module]] = None,
+            device: Optional[Union[str, int, torch.device]] = None,
+            noisy_std: float = 0.5
+    ):
+        super().__init__()
+
+        if not 0 <= noisy_std < float("inf"):
+            raise ValueError("noisy_std must be finite and nonnegative.")
+
+        layers = []
+        in_dim = feature_dim
+
+        for width in hidden_size:
+
+            layers.append(NoisyLinear(in_dim, width, std_init=noisy_std, device=device))
+
+            if activation is not None:
+                layers.append(activation())
+
+            if normalizer is not None:
+                layers.append(normalizer(width, device=device))
+
+            in_dim = width
+
+        layers.append(NoisyLinear(in_dim, n_actions, std_init=noisy_std, device=device))
+
+        self.q_value = nn.Sequential(*layers)
+
+    def forward(
+            self,
+            features: Tensor,
+            avail_actions: Optional[Tensor] = None
+    ) -> Tensor:
+
+        if self.training:
+            for layer in self.q_value:
+                if isinstance(layer, NoisyLinear):
+                    layer.reset_noise()
+
+        values = self.q_value(features)
+
+        if avail_actions is not None:
+            values = values.masked_fill(avail_actions == 0, -1e10)
+
+        return values
+
+
 class RainbowQValueHead(Module):
     """Dueling + Factorised NoisyNet + Categorical distributional Q-value head."""
 
@@ -229,4 +286,3 @@ class RainbowQValueHead(Module):
         if return_log_probs:
             return dist_probs, dist_log_probs
         return dist_probs
-

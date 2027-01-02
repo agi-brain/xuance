@@ -117,10 +117,10 @@ class PPO_Agent(OnPolicyAgent):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, return_dists=False, return_logpi=True)
-            env_actions = policy_out.env_actions
+            env_actions = policy_out.actions
             value = policy_out.values
             if self.train_envs.data_backend == "numpy":
-                env_actions = policy_out.env_actions.cpu().numpy()
+                env_actions = env_actions.cpu().numpy()
             next_obs, rewards, terminated, truncated, infos = self.train_envs.step(env_actions)
             aux_info = self.get_aux_info(policy_out)
 
@@ -130,7 +130,7 @@ class PPO_Agent(OnPolicyAgent):
                                         infos=infos, aux_info=aux_info, train_steps=train_steps)
 
             # Actions that will be stored into the replay buffer
-            buffer_actions = policy_out.env_actions if self.is_tensor_memory else env_actions
+            buffer_actions = policy_out.actions if self.is_tensor_memory else env_actions
             self.returns = self.gamma * self.returns + rewards
 
             dones = terminated | truncated

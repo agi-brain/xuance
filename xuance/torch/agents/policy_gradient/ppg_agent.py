@@ -116,7 +116,7 @@ class PPG_Agent(OnPolicyAgent):
         actions = actions.cpu().numpy()
         values = values.cpu().numpy()
         return ActionOutput(
-            env_actions=actions,
+            actions=actions,
             values=values,
             distributions=dists,
             log_probs=log_pi
@@ -145,15 +145,20 @@ class PPG_Agent(OnPolicyAgent):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, return_dists=True, return_logpi=False)
-            acts = policy_out.env_actions
+            env_actions = policy_out.actions
             rets = policy_out.values
-            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(acts)
+            if self.train_envs.data_backend == "numpy":
+                env_actions = env_actions.cpu().numpy()
+            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(env_actions)
             aux_info = self.get_aux_info(policy_out)
 
             self.callback.on_train_step(self.current_step, envs=self.train_envs, model=self.model,
-                                        obs=obs, policy_out=policy_out, acts=acts, next_obs=next_obs, rewards=rewards,
+                                        obs=obs, policy_out=policy_out, next_obs=next_obs, rewards=rewards,
                                         terminals=terminals, truncations=truncations, infos=infos,
                                         train_steps=train_steps, rets=rets, aux_info=aux_info)
+
+            # Actions that will be stored into the replay buffer
+            buffer_actions = policy_out.actions if self.is_tensor_memory else env_actions
 
             self.memory.store(obs, acts, self._process_reward(rewards), rets, terminals, aux_info)
             if self.memory.full:

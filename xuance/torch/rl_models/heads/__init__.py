@@ -11,6 +11,7 @@ from .q_head import (
     C51QValueHead,
     QuantileRegressionQValueHead,
     RecurrentQValueHead,
+    NoisyQValueHead,
     RainbowQValueHead
 )
 from .q_mix_head import (

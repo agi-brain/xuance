@@ -19,9 +19,7 @@ batch_size: 128
 learning_rate: 0.001
 gamma: 0.99
 
-start_noise: 0.05
-end_noise: 0.0
-decay_step_noise: 500000
+noisy_std: 0.5
 sync_frequency: 100
 training_frequency: 2
 running_steps: 500000

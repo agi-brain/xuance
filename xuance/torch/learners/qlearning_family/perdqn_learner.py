@@ -3,11 +3,10 @@ DQN with Prioritized Experience Replay (PER-DQN)
 Paper link: https://arxiv.org/pdf/1511.05952.pdf
 Implementation: Pytorch
 """
-import numpy as np
 from argparse import Namespace
 
 import torch
-from xuance.torch import Module, nn
+from xuance.torch import Module
 from xuance.torch.learners import Learner
 
 
@@ -23,7 +22,6 @@ class PerDQN_Learner(Learner):
                                                            end_factor=self.end_factor_lr_decay,
                                                            total_iters=self.total_iters)
         self.sync_frequency = config.sync_frequency
-        self.mse_loss = nn.MSELoss()
         self.n_actions = self.model.n_actions
 
     def update(self, **samples):
@@ -38,14 +36,21 @@ class PerDQN_Learner(Learner):
                                              next_obs=next_batch, rew=rew_batch, termination=ter_batch)
 
         evalQ = self.model(obs_batch).values
-        targetQ = self.model.target(next_batch).values
 
         predictQ = evalQ.gather(-1, act_batch.unsqueeze(-1)).squeeze(-1)
-        targetQ = targetQ.max(dim=-1).values
-        targetQ = rew_batch + self.gamma * (1 - ter_batch) * targetQ
+
+        with torch.no_grad():
+            nextQ = self.model.target(next_batch).values.amax(dim=-1)
+            targetQ = rew_batch + self.gamma * (1 - ter_batch) * nextQ
 
         td_error = targetQ - predictQ
-        loss = self.mse_loss(predictQ, targetQ.detach())
+
+        # Importance-sampling weights.
+        weights = torch.as_tensor(samples["weights"], dtype=predictQ.dtype, device=self.device)
+
+        # Weighted TD loss.
+        loss = (weights.reshape_as(td_error) * td_error.square()).mean()
+
         self.optimizer.zero_grad()
         loss.backward()
         if self.use_grad_clip:
@@ -57,7 +62,7 @@ class PerDQN_Learner(Learner):
         # hard update for target network
         if self.iterations % self.sync_frequency == 0:
             self.model.copy_target()
-        lr = self.optimizer.state_dict()['param_groups'][0]['lr']
+        lr = self.optimizer.param_groups[0]["lr"]
 
         if self.distributed_training:
             info.update({
@@ -75,4 +80,5 @@ class PerDQN_Learner(Learner):
                                                 model=self.model, info=info,
                                                 evalQ=evalQ, predictQ=predictQ, targetQ=targetQ, td_error=td_error,
                                                 loss=loss))
-        return np.abs(td_error.cpu().detach().numpy()), info
+
+        return td_error.detach().abs().cpu().numpy(), info

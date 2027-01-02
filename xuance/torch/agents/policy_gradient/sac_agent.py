@@ -99,4 +99,4 @@ class SAC_Agent(OffPolicyAgent):
             log_pi: Log of stochastic actions.
         """
         actions = self.model(observations).actions
-        return ActionOutput(env_actions=actions)
+        return ActionOutput(actions=actions)

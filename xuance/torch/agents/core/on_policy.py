@@ -163,7 +163,7 @@ class OnPolicyAgent(Agent):
             values = values.cpu().numpy()
 
         return ActionOutput(
-                env_actions=actions,
+                actions=actions,
                 values=values,
                 distributions=dists,
                 log_probs=log_pi
@@ -235,27 +235,78 @@ class OnPolicyAgent(Agent):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, return_dists=False, return_logpi=False)
-            env_actions = policy_out.env_actions
-            vals = policy_out.values
+            env_actions = policy_out.actions
+            value = policy_out.values
             if self.train_envs.data_backend == "numpy":
-                env_actions = policy_out.env_actions.cpu().numpy()
-            next_obs, rewards, terminals, truncations, infos = self.train_envs.step(env_actions)
+                env_actions = env_actions.cpu().numpy()
+            next_obs, rewards, terminated, truncated, infos = self.train_envs.step(env_actions)
             aux_info = self.get_aux_info()
 
             self.callback.on_train_step(self.current_step, envs=self.train_envs, model=self.model,
-                                        obs=obs, policy_out=policy_out, vals=vals, next_obs=next_obs,
-                                        rewards=rewards, terminals=terminals, truncations=truncations,
+                                        obs=obs, policy_out=policy_out, value=value, next_obs=next_obs,
+                                        rewards=rewards, terminated=terminated, truncated=truncated,
                                         infos=infos, aux_info=aux_info, train_steps=train_steps)
 
-            buffer_actions = policy_out.env_actions if self.is_tensor_memory else env_actions
-            self.memory.store(obs, buffer_actions, self._process_reward(rewards), vals, terminals, aux_info)
-            if self.memory.full:
-                vals = self.get_terminated_values(next_obs, rewards)
-                for i in range(self.n_envs):
-                    if terminals[i]:
-                        self.memory.finish_path(0.0, i)
-                    else:
-                        self.memory.finish_path(vals[i], i)
+            # Actions that will be stored into the replay buffer
+            buffer_actions = policy_out.actions if self.is_tensor_memory else env_actions
+            self.returns = self.gamma * self.returns + rewards
+
+            dones = terminated | truncated
+            if self.train_envs.data_backend == "numpy":
+                final_values = np.zeros_like(value)
+            elif self.train_envs.data_backend == "torch":
+                final_values = torch.zeros_like(value, device=self.device)
+            else:
+                raise NotImplementedError
+
+            if "final_indices" in infos:
+                final_indices = infos["final_indices"]
+
+                self.ret_rms.update(self.returns[final_indices])
+                self.returns[final_indices] = 0.0
+
+                if self.compute_final_obs:
+                    timeout_mask = ~terminated[final_indices]
+                    timeout_indices = final_indices[timeout_mask]
+                    if len(timeout_indices) > 0:
+                        timeout_obs = infos["final_obs"][timeout_mask]
+                        final_values[timeout_indices] = self.get_terminated_values(timeout_obs)
+
+                if self.train_envs.data_backend == "torch":
+                    final_indices = final_indices.cpu().numpy()
+                    self.current_episode[final_indices] += 1
+
+                episode_info = {
+                    f"Episode-Steps/rank_{self.rank}": infos["episode_steps"][final_indices].mean(),
+                    f"Train-Episode-Rewards/rank_{self.rank}": infos["episode_rewards"][final_indices].mean()
+                }
+                self.log_infos(episode_info, self.current_step)
+                train_info.update(episode_info)
+                self.callback.on_train_episode_info(envs=self.train_envs, policy=self.model)
+
+            self.memory.store(
+                obs, buffer_actions, self._process_reward(rewards), value, dones, final_values, aux_info
+            )
+
+            obs = deepcopy(next_obs)
+            self.current_step += self.n_envs
+
+            if self.memory.full:  # If the replay buffer is full, train the model, and finally clear the buffer.
+
+                if self.train_envs.data_backend == "numpy":
+                    indices = np.where(~dones)[0]  # Get environment indices that is not terminated.
+                    last_values = np.zeros_like(value)
+                elif self.train_envs.data_backend == "torch":
+                    indices = torch.where(~dones)[0]
+                    last_values = torch.zeros_like(value, device=self.device)
+                else:
+                    raise NotImplementedError
+
+                if len(indices) > 0:
+                    last_values[indices] = self.get_terminated_values(obs[indices], rewards[indices])
+
+                self.memory.finish_rollout(last_values)
+
                 update_info = self.train_epochs(self.n_epochs)
                 self.log_infos(update_info, self.current_step)
                 train_info.update(update_info)
@@ -264,42 +315,6 @@ class OnPolicyAgent(Agent):
                                                   update_info=update_info)
                 self.memory.clear()
 
-            self.returns = self.gamma * self.returns + rewards
-            obs = deepcopy(next_obs)
-            for i in range(self.n_envs):
-                if terminals[i] or truncations[i]:
-                    self.ret_rms.update(self.returns[i:i + 1])
-                    self.returns[i] = 0.0
-                    if self.atari and (not truncations[i]):
-                        pass
-                    else:
-                        if terminals[i]:
-                            self.memory.finish_path(0, i)
-                        else:
-                            vals = self.get_terminated_values(next_obs, rewards)
-                            self.memory.finish_path(vals[i], i)
-                        obs[i] = infos[i]["reset_obs"]
-                        self.train_envs.buf_obs[i] = obs[i]
-                        self.current_episode[i] += 1
-                        if self.use_wandb:
-                            episode_info = {
-                                f"Episode-Steps/rank_{self.rank}/env-{i}": infos[i]["episode_step"],
-                                f"Train-Episode-Rewards/rank_{self.rank}/env-{i}": infos[i]["episode_score"]
-                            }
-                        else:
-                            episode_info = {
-                                f"Episode-Steps/rank_{self.rank}": {f"env-{i}": infos[i]["episode_step"]},
-                                f"Train-Episode-Rewards/rank_{self.rank}": {f"env-{i}": infos[i]["episode_score"]}
-                            }
-                        self.log_infos(episode_info, self.current_step)
-                        train_info.update(episode_info)
-                        self.callback.on_train_episode_info(envs=self.train_envs, model=self.model, env_id=i,
-                                                            infos=infos, rank=self.rank, use_wandb=self.use_wandb,
-                                                            current_step=self.current_step,
-                                                            current_episode=self.current_episode,
-                                                            train_steps=train_steps)
-
-            self.current_step += self.n_envs
             self.callback.on_train_step_end(self.current_step, envs=self.train_envs, model=self.model,
                                             train_steps=train_steps, train_info=train_info)
         return train_info
@@ -353,7 +368,7 @@ class OnPolicyAgent(Agent):
             self.obs_rms.update(obs)
             obs = self._process_observation(obs)
             policy_out = self.get_actions(obs, deterministic=deterministic_policy)
-            acts = policy_out.env_actions
+            acts = policy_out.actions
             if test_envs.data_backend == "numpy" and torch.is_tensor(acts):
                 acts = acts.cpu().numpy()
             next_obs, rewards, terminals, truncations, infos = test_envs.step(acts)

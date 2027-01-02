@@ -327,8 +327,8 @@ class TestRainbowDQNUnit(unittest.TestCase):
                 for pa, pb in zip(agent_a.model.parameters(), agent_b.model.parameters()):
                     self.assertTrue(torch.allclose(pa, pb))
 
-                act_1 = agent_b.get_actions(obs, test_mode=True).env_actions
-                act_2 = agent_b.get_actions(obs, test_mode=True).env_actions
+                act_1 = agent_b.get_actions(obs, test_mode=True).actions
+                act_2 = agent_b.get_actions(obs, test_mode=True).actions
                 self.assertTrue(np.array_equal(act_1, act_2))
             finally:
                 agent_a.finish()

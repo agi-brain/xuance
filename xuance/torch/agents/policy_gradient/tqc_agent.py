@@ -86,4 +86,4 @@ class TQC_Agent(OffPolicyAgent):
             ActionOutput containing environment actions.
         """
         actions = self.model(observations, deterministic=bool(test_mode)).actions
-        return ActionOutput(env_actions=actions)
+        return ActionOutput(actions=actions)

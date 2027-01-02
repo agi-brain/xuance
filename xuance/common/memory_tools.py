@@ -934,9 +934,6 @@ class PerNStepOffPolicyBuffer(Buffer):
                  n_step: int = 3,
                  gamma: float = 0.99,
                  priority_eps: float = 1e-6):
-        super(PerNStepOffPolicyBuffer, self).__init__(
-            observation_space, action_space, auxiliary_shape, n_envs, buffer_size
-        )
         assert n_step >= 1, "n_step must be >= 1"
         assert alpha >= 0.0, "alpha must be >= 0.0"
         assert priority_eps > 0.0, "priority_eps must be > 0.0"
@@ -950,16 +947,13 @@ class PerNStepOffPolicyBuffer(Buffer):
         self._act_dtype = np.int64 if isinstance(action_space, Discrete) else np.float32
 
         it_capacity = 1
-        while it_capacity < self.buffer_size:
+        while it_capacity < buffer_size:
             it_capacity *= 2
         self._it_capacity = it_capacity
 
-        self.discounts: Optional[np.ndarray] = None
-        self._it_sum: Optional[SumSegmentTree] = None
-        self._it_min: Optional[MinSegmentTree] = None
-        self._max_priority = 1.0
-        self._n_step_buffers: list[deque] = []
-        self.clear()
+        super(PerNStepOffPolicyBuffer, self).__init__(
+            observation_space, action_space, auxiliary_shape, n_envs, buffer_size
+        )
 
     @property
     def full(self):
@@ -973,21 +967,31 @@ class PerNStepOffPolicyBuffer(Buffer):
         threshold = max(1, int(min_size if min_size is not None else self.batch_size))
         return self.size >= threshold
 
-    def clear(self):
-        self.ptr = 0
-        self.size = 0
+    def _reset_replay_state(self):
         self._max_priority = 1.0
+
+        self._it_sum = SumSegmentTree(self._it_capacity)
+        self._it_min = MinSegmentTree(self._it_capacity)
+
+        self._n_step_buffers = [deque() for _ in range(self.n_envs)]
+
+    def clear(self):
+        super().clear()
+
+        if hasattr(self, "_n_step_buffers"):
+            self._reset_replay_state()
+
+    def allocate_memory(self):
         obs_shape = space2shape(self.observation_space)
         act_shape = space2shape(self.action_space)
+
         self.observations = _create_flat_memory(obs_shape, self.buffer_size, self._obs_dtype)
         self.next_observations = _create_flat_memory(obs_shape, self.buffer_size, self._obs_dtype)
         self.actions = _create_flat_memory(act_shape, self.buffer_size, self._act_dtype)
         self.rewards = np.zeros((self.buffer_size,), dtype=np.float32)
         self.terminals = np.zeros((self.buffer_size,), dtype=np.float32)
         self.discounts = np.zeros((self.buffer_size,), dtype=np.float32)
-        self._it_sum = SumSegmentTree(self._it_capacity)
-        self._it_min = MinSegmentTree(self._it_capacity)
-        self._n_step_buffers = [deque() for _ in range(self.n_envs)]
+        self._reset_replay_state()
 
     @staticmethod
     def _extract_env_obs(obs, env_idx: int):
@@ -1021,26 +1025,37 @@ class PerNStepOffPolicyBuffer(Buffer):
         self.ptr = (self.ptr + 1) % self.buffer_size
         self.size = min(self.size + 1, self.buffer_size)
 
-    def store(self, obs, acts, rews, terminals, next_obs, truncations=None):
-        if truncations is None:
-            truncations = np.zeros(self.n_envs, dtype=bool)
-        for env_idx in range(self.n_envs):
-            obs_i = self._extract_env_obs(obs, env_idx)
-            act_i = np.array(acts[env_idx], copy=True)
-            rew_i = float(rews[env_idx])
-            term_i = bool(terminals[env_idx])
-            trunc_i = bool(truncations[env_idx])
-            next_obs_i = self._extract_env_obs(next_obs, env_idx)
+    def store(self, obs, acts, rews, terminals, next_obs, truncations=None,
+              *, final_indices=None, final_obs=None):
+        """Store a vectorized step into the n-step replay buffer."""
 
-            buf = self._n_step_buffers[env_idx]
-            buf.append((obs_i, act_i, rew_i, term_i, next_obs_i))
-            if len(buf) == self.n_step:
-                self._push_n_step_transition(buf)
-                buf.popleft()
-            if term_i or trunc_i:
-                while buf:
-                    self._push_n_step_transition(buf)
-                    buf.popleft()
+        # Map environment indices to compact final observations.
+        final_rows = {}
+
+        if final_indices is not None and len(final_indices):
+            if final_obs is None:
+                raise ValueError("final_obs is required when final_indices is nonempty.")
+            final_rows = {int(env): row for row, env in enumerate(final_indices)}
+
+        for i, queue in enumerate(self._n_step_buffers):
+            terminal = bool(terminals[i])
+            row = final_rows.get(i)
+            ended = (terminal or (row is not None) or (truncations is not None and truncations[i]))
+
+            # Recover the observation before autoreset.
+            if row is not None:
+                successor = self._extract_env_obs(final_obs, row)
+            else:
+                successor = self._extract_env_obs(next_obs, i)
+
+            queue.append(
+                (self._extract_env_obs(obs, i), np.array(acts[i], copy=True), float(rews[i]), terminal, successor)
+            )
+
+            # Emit n-step transitions and flush episode tails.
+            while queue and (ended or len(queue) >= self.n_step):
+                self._push_n_step_transition(queue)
+                queue.popleft()
 
     def sample(self, beta: float = 0.4, batch_size: Optional[int] = None) -> dict:
         bs = self.batch_size if batch_size is None else int(batch_size)

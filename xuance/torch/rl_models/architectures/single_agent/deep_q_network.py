@@ -13,6 +13,7 @@ from xuance.torch.rl_models.heads import (
     C51QValueHead,
     QuantileRegressionQValueHead,
     RecurrentQValueHead,
+    NoisyQValueHead,
     RainbowQValueHead
 )
 
@@ -29,6 +30,7 @@ class DeepQNetwork(Module):
                  activation: Optional[Type[Module]] = None,
                  device: Optional[Union[str, int, torch.device]] = None,
                  use_distributed_training: bool = False,
+                 head_kwargs: Optional[dict] = None,
                  **kwargs):
         super().__init__(**kwargs)
         if isinstance(action_space, Discrete):
@@ -47,7 +49,8 @@ class DeepQNetwork(Module):
             normalizer=normalizer,
             initializer=initializer,
             activation=activation,
-            device=device
+            device=device,
+            **(head_kwargs or {})
         )
         self.target_Q_head = deepcopy(self.eval_Q_head)
 
@@ -90,35 +93,10 @@ class DuelingDeepQNetwork(DeepQNetwork):
 
 
 class NoisyDeepQNetwork(DeepQNetwork):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.noise_scale = 0.0
-        self.eval_noise_parameter = []
-        self.target_noise_parameter = []
+    q_head_cls = NoisyQValueHead
 
-    def update_noise(self, noisy_bound: float = 0.0):
-        """Updates the noises for network parameters."""
-        self.eval_noise_parameter = []
-        self.target_noise_parameter = []
-        for parameter in self.eval_Q_head.parameters():
-            self.eval_noise_parameter.append(torch.randn_like(parameter) * noisy_bound)
-            self.target_noise_parameter.append(torch.randn_like(parameter) * noisy_bound)
-
-    def forward(self,
-                observation: Union[Tensor, dict],
-                **kwargs) -> ModelOutput:
-        self.update_noise(self.noise_scale)
-        for parameter, noise_param in zip(self.eval_Q_head.parameters(), self.eval_noise_parameter):
-            parameter.data.copy_(parameter.data + noise_param)
-        return super().forward(observation, **kwargs)
-
-    def target(self,
-               observation: Union[Tensor, dict],
-               **kwargs) -> ModelOutput:
-        self.update_noise(self.noise_scale)
-        for parameter, noise_param in zip(self.target_Q_head.parameters(), self.target_noise_parameter):
-            parameter.data.copy_(parameter.data + noise_param)
-        return super().target(observation, **kwargs)
+    def __init__(self, *args, noisy_std: float = 0.5, **kwargs):
+        super().__init__(*args, head_kwargs={"noisy_std": noisy_std}, **kwargs)
 
 
 class C51DeepQNetwork(Module):
