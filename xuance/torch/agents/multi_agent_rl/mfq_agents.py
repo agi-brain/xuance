@@ -234,10 +234,11 @@ class MFQ_Agents(OffPolicyMARLAgents):
                                                 n_steps=train_steps, train_info=train_info)
             return train_info
 
-        obs_list = self.train_envs.buf_obs
+        # DummyVec replaces list entries in step() before we store the current transition.
+        obs_list = self.train_envs.buf_obs.copy()
         agent_mask_list = [data['agent_mask'] for data in self.train_envs.buf_info]
         actions_mean_list = self.actions_mean
-        avail_actions = self.train_envs.buf_avail_actions if self.use_actions_mask else None
+        avail_actions = self.train_envs.buf_avail_actions.copy() if self.use_actions_mask else None
         state = self.train_envs.buf_state.copy() if self.use_global_state else None
         for _ in tqdm(range(train_steps)):
             policy_out = self.get_actions(obs_list=obs_list, agent_mask=agent_mask_list,
@@ -282,7 +283,7 @@ class MFQ_Agents(OffPolicyMARLAgents):
                     obs_list[i] = info[i]["reset_obs"]
                     self.train_envs.buf_obs[i] = info[i]["reset_obs"]
                     if self.use_global_state:
-                        state = info[i]["reset_state"]
+                        state[i] = info[i]["reset_state"]
                         self.train_envs.buf_state[i] = info[i]["reset_state"]
                     if self.use_actions_mask:
                         avail_actions[i] = info[i]["reset_avail_actions"]
@@ -330,7 +331,7 @@ class MFQ_Agents(OffPolicyMARLAgents):
         agent_mask_list = [data['agent_mask'] for data in info]
         actions_mean_list = [{k: np.zeros(self.n_actions_max) for k in self.agent_keys} for _ in range(num_envs)]
         state = envs.buf_state.copy() if self.use_global_state else None
-        avail_actions = envs.buf_avail_actions if self.use_actions_mask else None
+        avail_actions = envs.buf_avail_actions.copy() if self.use_actions_mask else None
         if test_mode:
             if self.config.render_mode == "rgb_array" and self.render:
                 images = envs.render(self.config.render_mode)
@@ -353,7 +354,7 @@ class MFQ_Agents(OffPolicyMARLAgents):
             rnn_states = policy_out.rnn_states
             next_obs_list, rewards_list, terminated_list, truncated, info = envs.step(actions_list)
             next_state = envs.buf_state.copy() if self.use_global_state else None
-            next_avail_actions = envs.buf_avail_actions if self.use_actions_mask else None
+            next_avail_actions = envs.buf_avail_actions.copy() if self.use_actions_mask else None
             if test_mode:
                 if self.config.render_mode == "rgb_array" and self.render:
                     images = envs.render(self.config.render_mode)
@@ -389,8 +390,8 @@ class MFQ_Agents(OffPolicyMARLAgents):
                     obs_list[i] = info[i]["reset_obs"]
                     envs.buf_obs[i] = info[i]["reset_obs"]
                     if self.use_global_state:
-                        state = info[i]["reset_state"]
-                        self.train_envs.buf_state[i] = info[i]["reset_state"]
+                        state[i] = info[i]["reset_state"]
+                        envs.buf_state[i] = info[i]["reset_state"]
                     if self.use_actions_mask:
                         avail_actions[i] = info[i]["reset_avail_actions"]
                         envs.buf_avail_actions[i] = info[i]["reset_avail_actions"]
