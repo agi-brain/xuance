@@ -70,14 +70,54 @@ autodoc_mock_imports = [
     "moviepy",
     "imageio",  # default version is 2.9.0
     "torch",
+    "torchvision",
+    "torch_scatter",
     "tensorflow",
     "tensorflow_probability",
     "tensorflow-addons",
+    "keras",
+    "tf_keras",
     "mindspore",
     "optuna",
     "optuna-dashboard",
     "plotly",
+    "yaml",
+    "cv2",
+    "cloudpickle",
+    "einops",
+    "d4rl",
+    "mpi4py",
+    "ale_py",
+    "citylearn",
+    "gfootball",
+    "gym",
+    "gym_platform",
+    "gym_pybullet_drones",
+    "isaaclab",
+    "isaaclab_tasks",
+    "metadrive",
+    "minigrid",
+    "mpe2",
+    "pysc2",
+    "rware",
+    "smac",
+    "smacv2",
+    "sumo",
+    "sumo_rl",
+    "supersuit",
+    "vmas",
 ]
+
+try:
+    from sphinx.ext.autodoc.mock import _MockObject
+
+    # Support PEP 604 union syntax (e.g., `Tensor | None`) on mocked backend types.
+    if "__or__" not in _MockObject.__dict__:
+        _MockObject.__or__ = lambda self, other: self
+    if "__ror__" not in _MockObject.__dict__:
+        _MockObject.__ror__ = lambda self, other: self
+except ImportError:
+    pass
 
 pygments_style = "tango"
 pygments_dark_style = "zenburn"

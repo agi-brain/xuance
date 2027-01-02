@@ -1,18 +1,18 @@
-model_based_rl
+base
 =============================
 
-dreamer_v2_agent
+drl_learner
 -----------------------------
 
-.. automodule:: xuance.mindspore.agents.model_based_rl.dreamer_v2_agent
+.. automodule:: xuance.mindspore.learners.base.drl_learner
     :members:
     :undoc-members:
     :show-inheritance:
 
-dreamer_v3_agent
+marl_learner
 -----------------------------
 
-.. automodule:: xuance.mindspore.agents.model_based_rl.dreamer_v3_agent
+.. automodule:: xuance.mindspore.learners.base.marl_learner
     :members:
     :undoc-members:
     :show-inheritance:

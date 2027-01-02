@@ -1,10 +1,18 @@
 representations
 =============================
 
+agent_feature
+-----------------------------
+
+.. automodule:: xuance.torch.rl_models.representations.agent_feature
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 cnn
 -----------------------------
 
-.. automodule:: xuance.tensorflow.representations.cnn
+.. automodule:: xuance.torch.rl_models.representations.cnn
     :members:
     :undoc-members:
     :show-inheritance:
@@ -12,7 +20,7 @@ cnn
 mlp
 -----------------------------
 
-.. automodule:: xuance.tensorflow.representations.mlp
+.. automodule:: xuance.torch.rl_models.representations.mlp
     :members:
     :undoc-members:
     :show-inheritance:
@@ -20,7 +28,7 @@ mlp
 rnn
 -----------------------------
 
-.. automodule:: xuance.tensorflow.representations.rnn
+.. automodule:: xuance.torch.rl_models.representations.rnn
     :members:
     :undoc-members:
     :show-inheritance:
@@ -28,7 +36,7 @@ rnn
 vit
 -----------------------------
 
-.. automodule:: xuance.tensorflow.representations.vit
+.. automodule:: xuance.torch.rl_models.representations.vit
     :members:
     :undoc-members:
     :show-inheritance:
@@ -36,7 +44,7 @@ vit
 world_model
 -----------------------------
 
-.. automodule:: xuance.tensorflow.representations.world_model
+.. automodule:: xuance.torch.rl_models.representations.world_model
     :members:
     :undoc-members:
     :show-inheritance:
@@ -44,8 +52,7 @@ world_model
 world_model_v2
 -----------------------------
 
-.. automodule:: xuance.tensorflow.representations.world_model_v2
+.. automodule:: xuance.torch.rl_models.representations.world_model_v2
     :members:
     :undoc-members:
     :show-inheritance:
-

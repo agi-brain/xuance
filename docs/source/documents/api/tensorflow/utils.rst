@@ -1,6 +1,14 @@
 utils
 =============================
 
+data
+-----------------------------
+
+.. automodule:: xuance.tensorflow.utils.data
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 device
 -----------------------------
 
@@ -9,34 +17,10 @@ device
     :undoc-members:
     :show-inheritance:
 
-distributions
+module
 -----------------------------
 
-.. automodule:: xuance.tensorflow.utils.distributions
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
-harmonizer
------------------------------
-
-.. automodule:: xuance.tensorflow.utils.harmonizer
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
-layers
------------------------------
-
-.. automodule:: xuance.tensorflow.utils.layers
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
-layers4dreamer
------------------------------
-
-.. automodule:: xuance.tensorflow.utils.layers4dreamer
+.. automodule:: xuance.tensorflow.utils.module
     :members:
     :undoc-members:
     :show-inheritance:
@@ -45,6 +29,30 @@ operations
 -----------------------------
 
 .. automodule:: xuance.tensorflow.utils.operations
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+tensor_env
+-----------------------------
+
+.. automodule:: xuance.tensorflow.utils.tensor_env
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+tensor_memory
+-----------------------------
+
+.. automodule:: xuance.tensorflow.utils.tensor_memory
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
+tensor_statistics
+-----------------------------
+
+.. automodule:: xuance.tensorflow.utils.tensor_statistics
     :members:
     :undoc-members:
     :show-inheritance:

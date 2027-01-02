@@ -9,14 +9,6 @@ coma_learner
     :undoc-members:
     :show-inheritance:
 
-commnet_learner
------------------------------
-
-.. automodule:: xuance.tensorflow.learners.multi_agent_rl.commnet_learner
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
 dcg_learner
 -----------------------------
 
@@ -29,14 +21,6 @@ iac_learner
 -----------------------------
 
 .. automodule:: xuance.tensorflow.learners.multi_agent_rl.iac_learner
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
-ic3net_learner
------------------------------
-
-.. automodule:: xuance.tensorflow.learners.multi_agent_rl.ic3net_learner
     :members:
     :undoc-members:
     :show-inheritance:
@@ -77,7 +61,14 @@ isacdis_learner
 -----------------------------
 
 .. automodule:: xuance.tensorflow.learners.multi_agent_rl.isacdis_learner
+    :members:
+    :undoc-members:
+    :show-inheritance:
 
+itd3_learner
+-----------------------------
+
+.. automodule:: xuance.tensorflow.learners.multi_agent_rl.itd3_learner
     :members:
     :undoc-members:
     :show-inheritance:
@@ -150,14 +141,6 @@ qtran_learner
 -----------------------------
 
 .. automodule:: xuance.tensorflow.learners.multi_agent_rl.qtran_learner
-    :members:
-    :undoc-members:
-    :show-inheritance:
-
-tarmac_learner
------------------------------
-
-.. automodule:: xuance.tensorflow.learners.multi_agent_rl.tarmac_learner
     :members:
     :undoc-members:
     :show-inheritance:

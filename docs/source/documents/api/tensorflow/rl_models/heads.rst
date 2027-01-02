@@ -1,51 +1,42 @@
-representations
+heads
 =============================
 
-cnn
+actor_head
 -----------------------------
 
-.. automodule:: xuance.torch.representations.cnn
+.. automodule:: xuance.tensorflow.rl_models.heads.actor_head
     :members:
     :undoc-members:
     :show-inheritance:
 
-mlp
+coordination_graph
 -----------------------------
 
-.. automodule:: xuance.torch.representations.mlp
+.. automodule:: xuance.tensorflow.rl_models.heads.coordination_graph
     :members:
     :undoc-members:
     :show-inheritance:
 
-rnn
+critic_head
 -----------------------------
 
-.. automodule:: xuance.torch.representations.rnn
+.. automodule:: xuance.tensorflow.rl_models.heads.critic_head
     :members:
     :undoc-members:
     :show-inheritance:
 
-vit
+q_head
 -----------------------------
 
-.. automodule:: xuance.torch.representations.vit
+.. automodule:: xuance.tensorflow.rl_models.heads.q_head
     :members:
     :undoc-members:
     :show-inheritance:
 
-world_model
+q_mix_head
 -----------------------------
 
-.. automodule:: xuance.torch.representations.world_model
+.. automodule:: xuance.tensorflow.rl_models.heads.q_mix_head
     :members:
     :undoc-members:
     :show-inheritance:
-
-world_model_v2
------------------------------
-
-.. automodule:: xuance.torch.representations.world_model_v2
-    :members:
-    :undoc-members:
-    :show-inheritance:
-

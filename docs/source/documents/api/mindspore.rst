@@ -6,7 +6,7 @@ Among them, MindSpore serves as one of the supported backends for algorithm impl
 
 All APIs introduced in this section are implemented based on MindSpore, ensuring high performance, modularity, 
 and efficient computational graph execution within the MindSpore ecosystem.
-Users can easily extend or modify these APIs to build custom agents, policies, or learners by leveraging MindSpore's 
+Users can easily extend or modify these APIs to build custom agents, RL models, or learners by leveraging MindSpore's 
 rich set of neural network components (such as mindspore.nn, mindspore.ops, and mindspore.dataset).
 
 .. toctree::
@@ -15,14 +15,12 @@ rich set of neural network components (such as mindspore.nn, mindspore.ops, and 
     agents <mindspore/agents>
     communications <mindspore/communications>
     learners <mindspore/learners>
-    policies <mindspore/policies>
-    representations <mindspore/representations>
+    rl_models <mindspore/rl_models>
     utils <mindspore/utils>
 
 * :doc:`agents <mindspore/agents>`.
 * :doc:`communications <mindspore/communications>`.
 * :doc:`learners <mindspore/learners>`.
-* :doc:`policies <mindspore/policies>`.
-* :doc:`representations <mindspore/representations>`.
+* :doc:`rl_models <mindspore/rl_models>`.
 * :doc:`utils <mindspore/utils>`.
 
