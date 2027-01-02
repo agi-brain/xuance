@@ -1,51 +1,50 @@
-representations
+modules
 =============================
 
-cnn
+distributions
 -----------------------------
 
-.. automodule:: xuance.mindspore.representations.cnn
+.. automodule:: xuance.torch.rl_models.modules.distributions
     :members:
     :undoc-members:
     :show-inheritance:
 
-mlp
+harmonizer
 -----------------------------
 
-.. automodule:: xuance.mindspore.representations.mlp
+.. automodule:: xuance.torch.rl_models.modules.harmonizer
     :members:
     :undoc-members:
     :show-inheritance:
 
-rnn
+identity_encoder
 -----------------------------
 
-.. automodule:: xuance.mindspore.representations.rnn
+.. automodule:: xuance.torch.rl_models.modules.identity_encoder
     :members:
     :undoc-members:
     :show-inheritance:
 
-vit
+layers
 -----------------------------
 
-.. automodule:: xuance.mindspore.representations.vit
+.. automodule:: xuance.torch.rl_models.modules.layers
     :members:
     :undoc-members:
     :show-inheritance:
 
-world_model
+layers4dreamer
 -----------------------------
 
-.. automodule:: xuance.mindspore.representations.world_model
+.. automodule:: xuance.torch.rl_models.modules.layers4dreamer
     :members:
     :undoc-members:
     :show-inheritance:
 
-world_model_v2
+outputs
 -----------------------------
 
-.. automodule:: xuance.mindspore.representations.world_model_v2
+.. automodule:: xuance.torch.rl_models.modules.outputs
     :members:
     :undoc-members:
     :show-inheritance:
-

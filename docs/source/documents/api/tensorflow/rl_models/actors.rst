@@ -1,26 +1,26 @@
-contrastive_unsupervised_rl
+actors
 =============================
 
-curl_agent
+categorical_actors
 -----------------------------
 
-.. automodule:: xuance.tensorflow.agents.contrastive_unsupervised_rl.curl_agent
+.. automodule:: xuance.tensorflow.rl_models.actors.categorical_actors
     :members:
     :undoc-members:
     :show-inheritance:
 
-drq_agent
+deterministic_actors
 -----------------------------
 
-.. automodule:: xuance.tensorflow.agents.contrastive_unsupervised_rl.drq_agent
+.. automodule:: xuance.tensorflow.rl_models.actors.deterministic_actors
     :members:
     :undoc-members:
     :show-inheritance:
 
-spr_agent
+gaussian_actors
 -----------------------------
 
-.. automodule:: xuance.tensorflow.agents.contrastive_unsupervised_rl.spr_agent
+.. automodule:: xuance.tensorflow.rl_models.actors.gaussian_actors
     :members:
     :undoc-members:
     :show-inheritance:

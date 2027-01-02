@@ -77,7 +77,14 @@ isacdis_learner
 -----------------------------
 
 .. automodule:: xuance.mindspore.learners.multi_agent_rl.isacdis_learner
+    :members:
+    :undoc-members:
+    :show-inheritance:
 
+itd3_learner
+-----------------------------
+
+.. automodule:: xuance.mindspore.learners.multi_agent_rl.itd3_learner
     :members:
     :undoc-members:
     :show-inheritance:

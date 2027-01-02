@@ -73,6 +73,14 @@ isac_agents
     :undoc-members:
     :show-inheritance:
 
+itd3_agents
+-----------------------------
+
+.. automodule:: xuance.torch.agents.multi_agent_rl.itd3_agents
+    :members:
+    :undoc-members:
+    :show-inheritance:
+
 maddpg_agents
 -----------------------------
 

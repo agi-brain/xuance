@@ -1,18 +1,18 @@
-model_based
+base
 =============================
 
-dreamer_v2_learner
+drl_learner
 -----------------------------
 
-.. automodule:: xuance.tensorflow.learners.model_based.dreamer_v2_learner
+.. automodule:: xuance.torch.learners.base.drl_learner
     :members:
     :undoc-members:
     :show-inheritance:
 
-dreamer_v3_learner
+marl_learner
 -----------------------------
 
-.. automodule:: xuance.tensorflow.learners.model_based.dreamer_v3_learner
+.. automodule:: xuance.torch.learners.base.marl_learner
     :members:
     :undoc-members:
     :show-inheritance:

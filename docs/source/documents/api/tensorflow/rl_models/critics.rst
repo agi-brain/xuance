@@ -1,26 +1,26 @@
-contrastive_unsupervised_rl
+critics
 =============================
 
-curl_agent
+base_critics
 -----------------------------
 
-.. automodule:: xuance.mindspore.agents.contrastive_unsupervised_rl.curl_agent
+.. automodule:: xuance.tensorflow.rl_models.critics.base_critics
     :members:
     :undoc-members:
     :show-inheritance:
 
-drq_agent
+centralized_critics
 -----------------------------
 
-.. automodule:: xuance.mindspore.agents.contrastive_unsupervised_rl.drq_agent
+.. automodule:: xuance.tensorflow.rl_models.critics.centralized_critics
     :members:
     :undoc-members:
     :show-inheritance:
 
-spr_agent
+twin_critics
 -----------------------------
 
-.. automodule:: xuance.mindspore.agents.contrastive_unsupervised_rl.spr_agent
+.. automodule:: xuance.tensorflow.rl_models.critics.twin_critics
     :members:
     :undoc-members:
     :show-inheritance:
